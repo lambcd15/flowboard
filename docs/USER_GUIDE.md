@@ -1,0 +1,249 @@
+# Flowboard – User guide
+
+← [Back to the README](../README.md)
+
+A free desktop app for showing clients how a job fits together. You draw boxes, notes and arrows on a board that zooms and grows as large as you need. You then schedule the same boxes on a Gantt chart with dates and people. Both pages edit the same data, so a change on one shows on the other straight away.
+
+* **Flowchart page:** boxes in four sizes (or drag the corner to any size), sticky notes, colours, and arrow labels. Any number of arrows can link any boxes. Arrows route themselves around other boxes.
+* **Gantt page:** each box becomes a task, and each arrow becomes a "this waits for that" dependency. Drag bars to move them, drag a bar's end to change its length, and assign people.
+* **Output:** export to PDF at A4, A3, A2, A1, A0, Letter, Legal or Tabloid. The board can fit on one page or be split across pages at a chosen scale. You can also export to SVG, print, or export the task list to CSV for Excel.
+* **Storage:** each board is a single `.flow` file, which is a plain SQLite database. Nothing is sent anywhere.
+
+## Setup (once)
+
+Run these from the repository folder (the one containing `run_flowboard.py`).
+
+You need Python 3.10 or newer.
+
+```bash
+cd flowboard
+python -m venv .venv
+# Windows:  .venv\Scripts\activate      macOS/Linux:  source .venv/bin/activate
+pip install -r requirements.txt
+```
+
+The only dependency is **PySide6** (Qt for Python, LGPL, free). It includes everything the app needs for zooming, SVG, PDF and printing.
+
+## Running
+
+```bash
+python run_flowboard.py                    # opens the last board you used
+python run_flowboard.py path/to/job.flow   # opens a specific board
+python examples/make_example.py            # creates examples/camera_rig.flow to explore
+```
+
+On Windows you can make a desktop shortcut to `pythonw.exe run_flowboard.py` (inside `.venv\Scripts`) so that no console window appears.
+
+**File → Open recent** lists your last 12 boards, newest first. **Ctrl+Shift+1…9** opens the top nine directly. Boards that have been moved or deleted show as *(missing)*, and *Remove missing boards* tidies them away.
+
+## Daily use
+
+### Flowchart
+
+| Key | Action |
+|---|---|
+| **B** | New box at the mouse. Start typing straight away. |
+| **1 / 2 / 3 / 4** | New small / medium / large / wide box |
+| **N** | New sticky note |
+| **+ on a box's side** | Hover a box and click the **+** on any side. If a box already sits just beyond that side (lined up, within about 160 units), the two are linked with an arrow from the box you clicked. Otherwise a new box of the same size appears there, already linked, ready to type in. **Shift+click** always makes a new box. |
+| **Ctrl+arrow key** | Same as clicking that side's **+** on the selected box (add Shift to force a new box) |
+| **Shift+B** / **Shift+R** | New box below / to the right of the selected box, already linked |
+| **A** | Arrow tool: drag from one box to another. Press Esc or A again to stop. |
+| **L** | Link the selected boxes in the order you clicked them (Shift+click to select several) |
+| **C** | Colour menu, then press 1–9 |
+| **Enter / F2**, double-click | Edit a box's text. Press **Esc** or **Ctrl+Enter** (or click away) to finish. |
+| **Del** | Delete. **Ctrl+D** duplicates. **Arrow keys** nudge (hold Shift for fine moves). |
+| **] / [** | Bring to front / send to back |
+| **Ctrl+wheel** | Zoom at the mouse. **F** fits everything on screen, **Ctrl+0** returns to 100%. |
+| **Space+drag** / middle-drag | Pan |
+| **G** | Snap to grid on/off |
+| **T** / **Shift+T** | Show dates on boxes on/off / show people on boxes on/off |
+| **Ctrl+1 / Ctrl+2** | Flowchart / Gantt page |
+| **F1** | Full shortcut list |
+
+Single-letter shortcuts only work while the board has focus. That means typing in a box or in the side panel never triggers them.
+
+### Selecting
+
+* **Click** selects one item. **Shift+click** (or Ctrl+click) adds an item to the selection or takes it out again.
+* **Drag on empty board** to draw a selection box. **Shift+drag** adds to the current selection, and **Alt+drag** removes from it.
+* **Selection filter bar** (top-left of the board) sets what a selection box, and **Ctrl+A**, pick up:
+  * **Boxes / Notes / Arrows** on or off
+  * **one colour only** (the list shows the colours used on the board)
+  * **Wholly inside**: only items completely inside the box, rather than anything it touches
+
+  Hide the bar under *Edit → Select*.
+* **Right-click** for more options:
+  * **Narrow selection to:** boxes, notes or arrows; one colour; a Gantt section; a person; late items; or unscheduled ones.
+  * **Select all similar:** same colour, same section, same people, all boxes, notes or arrows, or everything linked to a box.
+  * **Invert selection.**
+* **Gantt:** Shift+click or Ctrl+click bars to select several. In the table, Shift+click selects a range and Ctrl+click toggles a row.
+
+### Arrows
+
+* **Hand-routing (like a PCB trace):** drag any straight run of an arrow to slide it sideways. Horizontal runs move up and down, vertical runs move left and right, and the runs either side stretch to stay connected. Drag a bend (●) to move it anywhere. **Double-click** an arrow to add a bend, and double-click a bend to remove it. Positions snap to the grid when snap is on (**G**).
+* **Where it attaches:** a hand-routed arrow attaches to the side of the box that faces its nearest bend, so it stays attached when boxes move. Moving both boxes together carries the whole route with them. *Reset to automatic route* in the side panel undoes the hand-routing.
+* **Crossing arrows:** where two arrows cross, one gets a small gap on each side of the other. On right-angle crossings the horizontal one is broken, as on a circuit diagram. Arrows that share a run from the same box (a trunk) don't get gaps.
+* **Passing behind a box:** an arrow that runs behind or along a box it isn't connected to stops short with a clear gap around that box. Only arrows that actually connect touch a box.
+* **Selected arrows** are drawn whole, with no gaps, showing their grips: squares on runs, circles on bends.
+
+The **Properties** panel on the right edits whatever is selected:
+
+* **Boxes:** text, colour, size, text size, Gantt section, start date, duration, **due date**, % done and people.
+  * *Due by* is the date the item must be finished by. Underneath it you see how many working days are to spare, or how late the item is. **Schedule to finish on the due date** works backwards and sets the start for you.
+  * *Dates on box* can be *Board setting*, *Show* or *Hide*, so you can hide dates on individual boxes (for example when showing a client) and keep them on others.
+* **Arrows:** label, colour and route. The route can be auto elbow, across-then-down, down-then-across, straight, or around the right/left side. The "around" routes suit feedback loops. Arrows also have a **Gantt dependency** setting. Untick it for arrows that are only informational or that loop back. Those arrows are drawn dashed.
+
+### Gantt chart
+
+**Where rows come from.** There are two sources, and they behave the same once they're in the Gantt:
+
+* **Flowchart boxes.** Every box with *Show in Gantt chart* ticked is a row. Notes never appear.
+* **Gantt-only tasks.** Click **+ Task** (or press **Insert** / **Ctrl+T** in the table) to add a task that has no box on the board. These show in *italics*.
+
+**Sections (collapsible groups).**
+
+* **+ Section** makes a section and moves the selected rows into it. You can also right-click rows → *Move to section*, or set *Section* in the flowchart's side panel.
+* Click **▾/▸** (or the section row in the chart) to collapse or expand a section. *Collapse all* and *Expand all* do every section at once.
+* The section row shows a summary bar from its first start to its last finish, plus totals.
+* Right-click a section to rename it, recolour it, move it up or down, add a task to it, or delete it. Deleting a section keeps its tasks.
+* **From your flowchart headings:** on the flowchart, Shift+click your heading boxes (e.g. *Z Axis*, *Cameras and lights*…), then choose *Edit → Make Gantt sections from selected boxes*. Each heading becomes a section, and every box its arrows lead to joins it. The heading boxes themselves leave the Gantt, because the section row replaces them.
+
+**Shuffling rows.** By default, rows follow the links (predecessors first). You can put them in any order:
+
+* **Table:** drag rows up or down. A blue line shows where they'll land.
+* **Chart:** drag a bar straight up or down. Dragging sideways still changes the dates; the app decides from your first movement. You can also drag the empty part of a row.
+* **Keyboard:** select rows and press **Alt+↑ / Alt+↓**.
+* **Menu:** right-click → *Move row* → up, down, to the top of the section, or to the bottom of the section.
+
+Dropping a row into another section moves the task into that section. Dragging a section header moves the whole section. Once you've shuffled a section, its order sticks, and new tasks join at the bottom. *Move row → Automatic order* (for one section, or everywhere) goes back to following the links.
+
+**Linking tasks.** Every link is an ordinary arrow, so it shows on both pages. There are three ways to make one:
+
+* draw arrows on the flowchart
+* type IDs in the **Depends on** column (e.g. `12, 15`)
+* hover a bar, then drag the **blue dot** past its end onto another bar
+
+The **ID** column is each task's permanent number.
+
+**Both directions.**
+
+* **Gantt → flowchart:** *Build flowchart from Gantt tasks* (or right-click → *Put on flowchart*) lays the Gantt-only tasks out as linked boxes below your existing board. Layers follow the dependencies, and boxes are coloured by section.
+* **Flowchart → Gantt only:** right-click → *Take off flowchart (keep as Gantt task)*, or use the button in the box's side panel.
+
+**Editing.**
+
+* **In the table:** double-click a cell. Start, Days, End, Done and Depends on can all be edited, and People opens a tick list.
+* **Del key in the table:** in Start it unschedules, in People it clears, and in Depends on it removes the links. In ID/Task it deletes a Gantt-only task, or takes a flowchart box out of the Gantt (the box stays).
+* **In the chart:**
+  * drag a bar to move it
+  * drag its right end to change the length
+  * double-click an empty row to schedule from that day
+  * double-click a bar to jump to its box
+  * right-click for more
+
+**Due dates (targets to work towards).**
+
+* Set one in the **Due** column (double-click), in a box's side panel, or by right-clicking a bar → *Due by <that day>*.
+* Each row gets a small amber flag at its due date. If the task will finish after it, the flag turns red, the bar gets a red outline and the overrun is hatched. The toolbar also counts how many tasks will miss their due date.
+* Right-click → **Schedule to finish on the due date** plans backwards from the due date.
+* Due dates don't move tasks. They only warn you.
+* **Whole-job target date** (*Edit → Board settings*) draws a line across the chart and warns about any task that finishes after it.
+
+**Dates on flowchart boxes.** Boxes show both start and end (`1 Dec → 7 Dec`), or `Start 1 Dec · End 7 Dec` if you choose that under *View → Date style on boxes*. They also show the due date, in red with ⚠ if it will be missed. **T** hides or shows dates on every box that's set to *Board setting*, and **Shift+T** does the same for people. On small boxes the dates take priority and the people are dropped first.
+
+**Text size (for presenting).**
+
+* Use **Text: A− [100%] A+** on the Gantt toolbar to scale everything on the Gantt page together, from 85% to 300%: task names, dates, row heights, the date header, and the labels beside the bars.
+* Shortcuts: **Ctrl+wheel** over the table, **Ctrl+Shift+wheel** over the chart, or **Ctrl+Shift+= / Ctrl+Shift+−** (**Ctrl+Shift+0** resets to 100%).
+* The size is saved with the board, and PDF/SVG exports of the Gantt use it too.
+* When the text gets bigger than a day is wide, the date header switches to weekly labels on its own. Zoom in (**Ctrl+wheel**) to get day numbers back.
+
+**Timeline range.** *Timeline from … to …* sets any date range: months, years, whatever the job needs. Exports use the same range, which makes it handy for printing one period. *Fit to tasks* goes back to automatic. If tasks fall outside a fixed range, the toolbar says how many. **Zoom** runs from *Days (wide)* to *Years*, and **Ctrl+wheel** zooms smoothly.
+
+**Scheduling.**
+
+* Durations count working days. Weekends are skipped by default, and you can add holidays under *Edit → Board settings*.
+* **Keep dependants after predecessors** pushes later tasks back when an earlier one moves or grows. Tasks are never pulled earlier.
+* **Auto-schedule from links** dates every unscheduled task.
+* A task that starts before its predecessor finishes shows in **red**. A loop of links can't be scheduled, and the toolbar says where it was broken. Untick *Gantt dependency* on that arrow.
+
+### Export and print
+
+Press **Ctrl+E** (Export) or **Ctrl+P** (Print), then choose:
+
+* **What:** flowchart or Gantt (defaults to the page you're on).
+* **Format:** PDF or SVG. SVG gives one vector image of everything and suits documents or further editing in Inkscape.
+* **Page size and orientation.** Automatic picks landscape for wide content.
+* **Fit on one page**, or **Across pages at N%.** At 100%, the PDF prints at the same size as the screen at 100% zoom. Use it for wall charts on A4 sheets, or for A1/A0 at a print shop.
+* Title and date at the top (optional).
+
+*File → Export tasks to CSV* writes ID, section, task, whether it's on the flowchart, people, dates, days, due date, days to spare, % done and dependencies. The file opens directly in Excel.
+
+## Your data and backups
+
+* **Autosave:** once a board has been saved with a name, every change is saved about 1.5 seconds later. A new, unnamed board asks you to save it when you close it.
+* **Crash-safe saves:** each save writes a temporary file first, keeps the previous version as `name.flow.bak`, and then swaps the new file in. A crash mid-save can't damage the board.
+* **Undo:** up to 200 steps (**Ctrl+Z** / **Ctrl+Y**), covering both pages.
+* **Off-machine copy:** keep boards in a folder that your external-drive backup already copies. Each `.flow` file is self-contained.
+
+### The `.flow` file (the "backend")
+
+A `.flow` file is an SQLite database. You can open it with the free *DB Browser for SQLite* or query it from Python:
+
+| Table | Contents |
+|---|---|
+| `nodes` | Boxes, notes and Gantt-only tasks: position, size, text, colour, `start_date`, `duration` (working days), `progress`, `in_gantt`, `on_flow` (0 = Gantt-only), `section_id`, `deadline` (due date), `show_dates`, `gantt_row` (hand-set row order) |
+| `sections` | Gantt sections: name, colour, `collapsed`, `sort_order` |
+| `edges` | Arrows: `src` → `dst` node ids, label, colour, route style, `dependency` flag, `points` (JSON bends of a hand-routed arrow) |
+| `people` | Name and colour |
+| `node_people` | Which people are assigned to which box |
+| `meta` | Board settings (title, weekends, holidays, …) as JSON |
+
+```python
+import sqlite3
+con = sqlite3.connect("job.flow")
+for text, start, days in con.execute("SELECT text, start_date, duration FROM nodes WHERE in_gantt=1"):
+    print(text, start, days)
+```
+
+## Troubleshooting
+
+| Problem | Fix |
+|---|---|
+| `ModuleNotFoundError: PySide6` | Activate the venv (`.venv\Scripts\activate`), then run `pip install -r requirements.txt` |
+| The mouse pointer is hard to see over boxes | The pointer now changes only when it needs to (arrow, resize, hand-route grips). If it still disappears, check your system's "hide pointer while typing" setting: Windows → Mouse properties → Pointer Options, which hides the pointer after you type into a box until you move the mouse. |
+| A single-letter shortcut does nothing | Click an empty part of the board first so it has keyboard focus |
+| A board won't open ("damaged") | Copy `name.flow.bak` to `name.flow` to restore the previous save |
+| Text looks tiny in a fitted PDF | The board is large for the page. Choose a bigger page or *Across pages at 100%* |
+| A bar won't move earlier | A predecessor ends later. Move that task, or untick *Gantt dependency* on the arrow |
+| Gantt rows are in a strange order | Rows follow the dependency arrows, then position on the board. Check the arrow directions. |
+| The app opens off-screen after changing monitors | Delete the saved window position: on Windows, the registry key `HKCU\Software\Flowboard`. On macOS, `~/Library/Preferences/com.flowboard.Flowboard.plist`. |
+
+## Tests
+
+```bash
+pip install -r requirements-dev.txt
+python -m pytest
+```
+
+The tests cover working-day maths, dependency ordering and loops, auto-scheduling, conflict detection, arrow routing, save/load round trips, undo, and typing into boxes without triggering shortcuts. They also cover dragging Gantt bars and PDF/SVG export. They run without opening a window.
+
+## Code map
+
+| File | What it does |
+|---|---|
+| `flowboard/model.py` | `Project`: the single source of truth, undo, and change signals both pages listen to |
+| `flowboard/schedule.py` | Working days, dependency order, auto-schedule, conflicts (pure Python) |
+| `flowboard/routing.py` | How arrows run between boxes (pure Python) |
+| `flowboard/storage.py` | SQLite save/load |
+| `flowboard/canvas.py` | Flowchart board: boxes, notes, arrows, zoom, pan, keyboard |
+| `flowboard/panels.py` | Properties panel, people, settings and shortcut dialogs |
+| `flowboard/gantt.py` | Gantt table, interactive chart, and the painter shared with export |
+| `flowboard/layout.py` | Auto-layout used when Gantt tasks are put on the flowchart (pure Python) |
+| `flowboard/export.py` | PDF/SVG/print with page sizes, fit or tiled |
+| `flowboard/main_window.py` | Menus, shortcuts, files, autosave |
+
+Boards saved by the first version of Flowboard open normally and are upgraded the next time they're saved.
+
+Ideas that would be easy to add later: box templates for standard job stages, an "export to client" pack (flowchart PDF + Gantt PDF in one file), and milestones (zero-length tasks shown as diamonds).

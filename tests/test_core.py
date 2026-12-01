@@ -1,0 +1,344 @@
+"""Tests for scheduling, arrow routing, storage and the project model.
+
+Run from the flowboard folder:   python -m pytest
+"""
+import os
+from datetime import date
+
+import pytest
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+from flowboard import routing, schedule
+from flowboard.schedule import Calendar
+
+MON = date(2026, 11, 30)   # a Monday
+FRI = date(2026, 12, 4)
+
+
+# ------------------------------------------------------------------ calendar
+def test_end_date_skips_weekend():
+    cal = Calendar(skip_weekends=True)
+    assert cal.end_date(MON, 1) == MON
+    assert cal.end_date(MON, 5) == FRI
+    assert cal.end_date(FRI, 2) == date(2026, 12, 7)      # Fri + Mon
+
+
+def test_end_date_calendar_days():
+    cal = Calendar(skip_weekends=False)
+    assert cal.end_date(FRI, 3) == date(2026, 12, 6)
+
+
+def test_start_on_weekend_moves_to_monday():
+    cal = Calendar()
+    assert cal.end_date(date(2026, 12, 5), 1) == date(2026, 12, 7)
+
+
+def test_holidays_are_skipped():
+    cal = Calendar(holidays={date(2026, 12, 25)})
+    # Thu 24, (Fri 25 holiday), Mon 28
+    assert cal.end_date(date(2026, 12, 24), 2) == date(2026, 12, 28)
+
+
+def test_workdays_between_round_trips_end_date():
+    cal = Calendar()
+    for dur in range(1, 15):
+        assert cal.workdays_between(MON, cal.end_date(MON, dur)) == dur
+
+
+# ---------------------------------------------------------------- dependency
+def test_dependencies_walk_through_non_tasks():
+    # 1 -> 9 (a note) -> 2
+    assert schedule.task_dependencies([1, 2], [(1, 9), (9, 2)]) == [(1, 2)]
+
+
+def test_topo_order_and_loop_detection():
+    order, ignored = schedule.topo_order([1, 2, 3], [(1, 2), (2, 3), (3, 1)])
+    assert sorted(order) == [1, 2, 3]
+    assert len(ignored) == 1
+
+
+def test_topo_order_tiebreak_by_key():
+    order, _ = schedule.topo_order([1, 2, 3], [], sort_key=lambda i: -i)
+    assert order == [3, 2, 1]
+
+
+def test_auto_schedule_pushes_followers_and_fills_gaps():
+    cal = Calendar()
+    tasks = {1: (MON, 3), 2: (None, 2), 3: (MON, 1)}
+    deps = [(1, 2), (2, 3)]
+    ch = schedule.auto_schedule(tasks, deps, cal, MON)
+    assert ch[2] == date(2026, 12, 3)        # Thu, after Mon-Wed
+    assert ch[3] == date(2026, 12, 7)        # Mon, after Thu-Fri
+
+
+def test_auto_schedule_never_pulls_earlier():
+    cal = Calendar()
+    later = date(2026, 12, 14)
+    ch = schedule.auto_schedule({1: (MON, 1), 2: (later, 1)}, [(1, 2)], cal, MON)
+    assert ch == {}
+
+
+def test_auto_schedule_without_fill_leaves_unscheduled():
+    cal = Calendar()
+    ch = schedule.auto_schedule({1: (MON, 1), 2: (None, 1)}, [(1, 2)], cal, MON,
+                                fill_unscheduled=False)
+    assert ch == {}
+
+
+def test_conflicts():
+    cal = Calendar()
+    tasks = {1: (MON, 3), 2: (date(2026, 12, 2), 1)}
+    assert schedule.conflicts(tasks, [(1, 2)], cal) == {(1, 2)}
+
+
+# ------------------------------------------------------------------- routing
+def test_route_straight_down_when_aligned():
+    pts = routing.route((0, 0, 200, 100), (0, 200, 200, 100))
+    assert pts == [(100, 100), (100, 200)]
+
+
+def test_route_elbow_to_side_branch():
+    # like the example: parent in the middle, child below and to the right
+    pts = routing.route((400, 0, 200, 100), (800, 200, 200, 100))
+    assert pts == [(600, 50), (900, 50), (900, 200)]
+
+
+def test_route_vh_style():
+    pts = routing.route((800, 0, 200, 100), (400, 200, 200, 100), "vh")
+    assert pts == [(900, 100), (900, 250), (600, 250)]
+
+
+def test_route_side_by_side():
+    pts = routing.route((0, 0, 100, 100), (300, 0, 100, 100))
+    assert pts == [(100, 50), (300, 50)]
+
+
+def test_rounded_segments_has_curve_at_corner():
+    cmds = routing.rounded_segments([(0, 0), (100, 0), (100, 100)], 12)
+    assert [c[0] for c in cmds] == ["M", "L", "Q", "L"]
+
+
+# --------------------------------------------------------- model and storage
+@pytest.fixture
+def project():
+    from PySide6.QtWidgets import QApplication   # widget tests share this app
+    QApplication.instance() or QApplication([])
+    from flowboard.model import Project
+    return Project()
+
+
+def test_undo_redo(project):
+    n = project.add_node(x=10, y=20)
+    project.update_node(n.id, text="Hello")
+    assert project.nodes[n.id].text == "Hello"
+    project.undo()
+    assert project.nodes[n.id].text == ""
+    project.redo()
+    assert project.nodes[n.id].text == "Hello"
+
+
+def test_typing_is_one_undo_step(project):
+    n = project.add_node()
+    for t in ["H", "He", "Hel", "Hell", "Hello"]:
+        project.update_node(n.id, coalesce=("text", n.id), text=t)
+    project.undo()
+    assert project.nodes[n.id].text == ""
+
+
+def test_no_duplicate_or_self_edges(project):
+    a, b = project.add_node(), project.add_node()
+    assert project.add_edge(a.id, b.id)
+    assert project.add_edge(a.id, b.id) is None
+    assert project.add_edge(a.id, a.id) is None
+    assert project.add_edge(b.id, a.id)   # opposite direction is allowed
+
+
+def test_delete_node_removes_its_edges(project):
+    a, b = project.add_node(), project.add_node()
+    project.add_edge(a.id, b.id)
+    project.delete([a.id])
+    assert project.edges == {}
+
+
+def test_auto_shift_pushes_dependant(project):
+    a = project.add_node(start=MON, duration=3)
+    b = project.add_node(start=MON, duration=1)
+    project.add_edge(a.id, b.id)
+    assert project.nodes[b.id].start == date(2026, 12, 3)
+    project.update_node(a.id, duration=5)
+    assert project.nodes[b.id].start == date(2026, 12, 7)
+
+
+def test_delete_person_unassigns(project):
+    p = project.add_person("Sam")
+    n = project.add_node(people=[p.id])
+    project.delete_person(p.id)
+    assert project.nodes[n.id].people == []
+
+
+def test_save_load_round_trip(project, tmp_path):
+    p = project.add_person("Alex", "#ff0000")
+    a = project.add_node(text="Research lights", start=MON, duration=4, people=[p.id],
+                         color="#DBEAFE", progress=50)
+    b = project.add_node(kind="note", x=300, text="A note")
+    project.add_edge(a.id, b.id, label="then", style="vh", dependency=False)
+    project.set_settings(title="Camera rig", holidays=["2026-12-25"])
+    path = str(tmp_path / "board.flow")
+    project.save(path)
+    project.save(path)                       # second save creates a .bak
+    assert os.path.exists(path + ".bak")
+
+    from flowboard.model import Project
+    other = Project()
+    other.open(path)
+    assert other.to_dict() == project.to_dict()
+    assert not other.dirty
+
+
+def test_route_around_right_for_feedback_loop():
+    pts = routing.route((500, 1000, 140, 60), (500, 200, 200, 100), "around_r")
+    assert pts == [(640, 1030), (740, 1030), (740, 250), (700, 250)]
+
+
+def test_auto_route_avoids_a_box_in_the_way():
+    s, t = (0, 0, 100, 50), (300, 300, 200, 50)
+    plain = routing.route(s, t)                       # across, then down
+    blocker = (150, 0, 100, 50)                       # sits on that path
+    assert routing._hits(plain, blocker)
+    pts = routing.route(s, t, obstacles=[blocker])
+    assert not routing._hits(pts, blocker)
+
+
+
+def test_layered_layout_orders_by_dependency():
+    from flowboard.layout import layered_layout
+    pos = layered_layout([1, 2, 3, 4], [(1, 2), (1, 3), (2, 4), (3, 4)], lambda i: i)
+    assert pos[1][1] < pos[2][1] == pos[3][1] < pos[4][1]
+    assert pos[2][0] != pos[3][0]
+    assert abs(pos[1][0] - (pos[2][0] + pos[3][0]) / 2) < 1     # parent centred over children
+
+
+def test_sections_save_and_load(project, tmp_path):
+    a = project.add_task("Gantt only", start=MON)
+    sec = project.add_section("Phase 1", node_ids=[a.id])
+    project.update_section(sec.id, collapsed=True)
+    project.set_settings(gantt_start="2026-01-01", gantt_end="2027-12-31")
+    path = str(tmp_path / "s.flow")
+    project.save(path)
+    from flowboard.model import Project
+    other = Project()
+    other.open(path)
+    assert other.to_dict() == project.to_dict()
+    assert other.nodes[a.id].on_flow is False and other.sections[sec.id].collapsed
+
+
+# ------------------------------------------------------------------ due dates
+def test_start_for_end_plans_backwards():
+    cal = Calendar()
+    assert cal.start_for_end(FRI, 5) == MON
+    assert cal.start_for_end(date(2026, 12, 6), 1) == FRI        # Sunday due -> Friday
+    for dur in range(1, 12):
+        assert cal.end_date(cal.start_for_end(FRI, dur), dur) == FRI
+
+
+def test_slack_and_late(project):
+    a = project.add_node(start=MON, duration=3, deadline=FRI)          # ends Wed
+    assert project.slack(a.id) == 2
+    project.update_node(a.id, duration=7)                              # ends next Tue
+    assert project.slack(a.id) == -2 and project.late_tasks() == [a.id]
+    project.schedule_to_due([a.id])
+    assert project.end_date(a.id) == FRI and project.slack(a.id) == 0
+
+
+def test_target_date(project):
+    a = project.add_node(start=MON, duration=10)
+    project.set_settings(target_date="2026-12-09")
+    assert project.past_target() == [a.id]
+
+
+def test_due_dates_save(project, tmp_path):
+    a = project.add_node(start=MON, deadline=FRI, show_dates="hide")
+    path = str(tmp_path / "d.flow")
+    project.save(path)
+    from flowboard.model import Project
+    other = Project()
+    other.open(path)
+    assert other.nodes[a.id].deadline == FRI and other.nodes[a.id].show_dates == "hide"
+
+
+# --------------------------------------------------------- manual arrow routes
+def test_port_follows_the_bend():
+    box = (0, 0, 100, 50)
+    assert routing.port(box, (40, 200)) == (40, 50)       # below -> bottom
+    assert routing.port(box, (300, 20)) == (100, 20)      # beside -> side
+    assert routing.port(box, (100, 30)) == (100, 30)      # on the edge -> right there
+
+
+def test_drag_horizontal_segment_moves_only_vertically():
+    s, t = (0, 0, 100, 50), (300, 300, 100, 50)
+    pts = routing.route(s, t)                              # (100,25)->(350,25)->(350,300)
+    i = routing.nearest_segment(pts, (200, 25))
+    wps = routing.drag_segment(pts, i, 37, 15)             # sideways part ignored
+    full = routing.manual_route(s, t, wps)
+    assert full[0] == (100, 40) and full[1] == (100, 40) or full[0][1] == 40
+    assert all(abs(p[1] - 40) < 1e-6 for p in full[:2])
+    assert full[-1] == (350, 300)                          # still lands on the target top
+
+
+def test_drag_straight_arrow_makes_a_jog_and_tidy_cleans_up():
+    s, t = (0, 0, 200, 100), (0, 300, 200, 100)
+    pts = routing.route(s, t)                              # straight down at x=100
+    wps = routing.drag_segment(pts, 0, 40, 0)
+    full = routing.manual_route(s, t, wps)
+    assert full[0] == (140, 100) and full[-1] == (140, 300)
+    assert routing.tidy(s, t, wps) == []  or all(p[0] == 140 for p in routing.manual_route(s, t, routing.tidy(s, t, wps)))
+
+
+def test_tidy_removes_redundant_bends():
+    s, t = (0, 0, 100, 50), (300, 0, 100, 50)
+    wps = [(150, 25), (200, 25), (250, 25)]
+    assert routing.tidy(s, t, wps) == [] or len(routing.tidy(s, t, wps)) < 3
+
+
+def test_crossing_detection():
+    assert routing.crossing((0, 5), (10, 5), (5, 0), (5, 10)) == (5, 5)
+    assert routing.crossing((0, 5), (10, 5), (10, 0), (10, 10)) is None     # touches the end
+    assert routing.crossing((0, 5), (10, 5), (2, 5), (8, 5)) is None        # shared trunk
+    gaps = routing.crossings({1: [(0, 50), (100, 50)], 2: [(50, 0), (50, 100)]})
+    assert gaps == {1: [(50, 50)], 2: []}                                   # horizontal one gaps
+
+
+def test_touches_box():
+    assert routing.touches_box([(0, 50), (300, 50)], (100, 0, 100, 100))     # passes behind
+    assert routing.touches_box([(0, 102), (300, 102)], (100, 0, 100, 100))   # skims the edge
+    assert not routing.touches_box([(0, 150), (300, 150)], (100, 0, 100, 100))
+
+
+# ----------------------------------------------------------- Gantt row order
+def test_place_tasks_sets_a_lasting_order(project):
+    a, b, c = (project.add_node(text=t) for t in "abc")
+    project.add_edge(a.id, b.id)
+    assert project.gantt_groups()[None] == [a.id, b.id, c.id]
+    project.place_tasks([c.id], None, a.id)               # c to the top
+    assert project.gantt_groups()[None] == [c.id, a.id, b.id]
+    d = project.add_node(text="d")                        # new tasks go to the bottom
+    assert project.gantt_groups()[None][-1] == d.id
+    sec = project.add_section("S")
+    project.place_tasks([a.id], sec.id, None)             # into a section
+    assert project.nodes[a.id].section == sec.id
+    project.reset_row_order()
+    assert all(n.row is None for n in project.nodes.values())
+    project.undo()
+    assert project.nodes[c.id].row is not None
+
+
+def test_row_order_saves(project, tmp_path):
+    a, b = project.add_node(text="a"), project.add_node(text="b")
+    project.place_tasks([b.id], None, a.id)
+    path = str(tmp_path / "r.flow")
+    project.save(path)
+    from flowboard.model import Project
+    other = Project()
+    other.open(path)
+    assert other.gantt_groups()[None] == [b.id, a.id]

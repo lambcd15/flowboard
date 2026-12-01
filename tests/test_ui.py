@@ -1,0 +1,474 @@
+"""Smoke tests for the windows, Gantt dragging and exports (run headless)."""
+import os
+import sys
+from datetime import date, timedelta
+
+import pytest
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "examples"))
+
+from PySide6.QtCore import QPoint, Qt  # noqa: E402
+from PySide6.QtTest import QTest  # noqa: E402
+from PySide6.QtWidgets import QApplication  # noqa: E402
+
+
+@pytest.fixture(scope="module")
+def app():
+    return QApplication.instance() or QApplication([])
+
+
+@pytest.fixture
+def window(app, tmp_path, monkeypatch):
+    from flowboard.main_window import MainWindow
+    from make_example import build
+    path = str(tmp_path / "rig.flow")
+    build(date(2026, 11, 30)).save(path)
+    w = MainWindow(path)
+    w.resize(1400, 850)
+    w.show()
+    app.processEvents()
+    yield w
+    w.project._dirty = False
+    w.close()
+
+
+def test_typing_in_a_new_box_is_not_stolen_by_shortcuts(window, app):
+    v, s, p = window.view, window.scene, window.project
+    v.setFocus()
+    before = len(p.nodes)
+    QTest.keyClick(v.viewport(), Qt.Key_B)
+    QTest.keyClicks(v.viewport(), "Ball bearing")     # B, a, l, n... are all shortcuts
+    QTest.keyClick(v.viewport(), Qt.Key_Escape)
+    app.processEvents()
+    app.processEvents()
+    assert len(p.nodes) == before + 1
+    assert any(n.text == "Ball bearing" for n in p.nodes.values())
+
+
+def test_editing_in_gantt_shows_on_flowchart(window, app):
+    p = window.project
+    nid = next(n.id for n in p.nodes.values() if n.text == "Research lights")
+    from flowboard.gantt import C_DAYS
+    row = window.gantt.model.rows.index(("t", nid))
+    idx = window.gantt.model.index(row, C_DAYS)
+    window.gantt.model.setData(idx, 7)
+    assert p.nodes[nid].duration == 7
+    app.processEvents()
+    lines = window.scene.node_items[nid]._schedule_lines(p.nodes[nid], 400)
+    assert "Sam" in " ".join(t for t, _ in lines)
+
+
+def test_dragging_a_bar_moves_the_task(window, app):
+    window.tabs.setCurrentIndex(1)
+    app.processEvents()
+    p, chart = window.project, window.gantt.chart
+    nid = next(n.id for n in p.nodes.values() if n.text == "Build some 3D printed prototypes")
+    row = chart.gp.L.rows.index(("t", nid))
+    rect = chart.gp.bar_rect(row, nid)
+    old = p.nodes[nid].start
+    start = QPoint(int(rect.center().x()), int(rect.center().y()))
+    end = start + QPoint(int(chart.gp.L.day_w * 3), 0)
+    QTest.mousePress(chart, Qt.LeftButton, Qt.NoModifier, start)
+    QTest.mouseMove(chart, end)
+    QTest.mouseRelease(chart, Qt.LeftButton, Qt.NoModifier, end)
+    assert p.nodes[nid].start > old
+
+
+def test_exports(window, tmp_path):
+    from flowboard import export
+    for what in ("flow", "gantt"):
+        opts = export.ExportOptions(what=what)
+        pdf = tmp_path / f"{what}.pdf"
+        assert export.export_pdf(str(pdf), opts, window.project, window.scene) == 1
+        assert pdf.read_bytes().startswith(b"%PDF")
+        svg = tmp_path / f"{what}.svg"
+        export.export_svg(str(svg), opts, window.project, window.scene)
+        assert "Research lights" in svg.read_text(encoding="utf-8")
+    tiled = export.ExportOptions(what="flow", layout="tile", scale=150)
+    assert export.export_pdf(str(tmp_path / "t.pdf"), tiled, window.project, window.scene) > 1
+    assert not window.scene.exporting        # canvas back to normal afterwards
+
+
+def test_side_plus_creates_then_links_nearby(app):
+    from flowboard.canvas import FlowScene, FlowView
+    from flowboard.model import Project
+    p = Project()
+    scene = FlowScene(p)
+    view = FlowView(scene)
+    a = p.add_node("box", 0, 0, "L")
+    # nothing below: a new box of the same size appears below, linked
+    new = scene.extend_from(a.id, "bottom")
+    assert (new.w, new.h) == (a.w, a.h) and new.y > a.y + a.h
+    assert any(e.src == a.id and e.dst == new.id for e in p.edges.values())
+    scene.finish_text_edit()
+    # a box already sits to the right: clicking + links to it instead
+    b = p.add_node("box", a.w + 100, 20, "M")
+    before = len(p.nodes)
+    got = scene.extend_from(a.id, "right")
+    assert got.id == b.id and len(p.nodes) == before
+    assert any(e.src == a.id and e.dst == b.id for e in p.edges.values())
+    # Shift+click forces a new box, placed so it doesn't overlap the old one
+    forced = scene.extend_from(a.id, "bottom", force_new=True)
+    assert forced.id != new.id and abs(forced.x - new.x) >= new.w
+    # one undo removes the new box and its arrow together
+    n_edges = len(p.edges)
+    p.undo()
+    assert forced.id not in p.nodes and len(p.edges) == n_edges - 1
+    del view
+
+
+def test_clicking_the_plus_button(app):
+    from PySide6.QtCore import QPointF
+    from flowboard.canvas import SIDE_OFF, FlowScene, FlowView
+    from flowboard.model import Project
+    p = Project()
+    scene = FlowScene(p)
+    view = FlowView(scene)
+    view.resize(800, 600)
+    view.show()
+    a = p.add_node("box", 0, 0, "M")
+    item = scene.node_items[a.id]
+    item._hover = True                       # as if the mouse were over it
+    target = view.mapFromScene(QPointF(a.x + a.w + SIDE_OFF, a.y + a.h / 2))
+    QTest.mouseClick(view.viewport(), Qt.LeftButton, Qt.NoModifier, target)
+    assert len(p.nodes) == 2 and len(p.edges) == 1
+    right = [n for n in p.nodes.values() if n.id != a.id][0]
+    assert right.x > a.x + a.w
+
+
+# ------------------------------------------------- sections and Gantt-only tasks
+def test_sections_collapse_and_summary(window, app):
+    p, page = window.project, window.gantt
+    lights = next(n.id for n in p.nodes.values() if n.text == "Research lights")
+    order = next(n.id for n in p.nodes.values() if n.text == "Order lights")
+    sec = p.add_section("Lighting", node_ids=[lights, order])
+    page.refresh()
+    rows = page.layout_.rows
+    i = rows.index(("s", sec.id))
+    assert rows[i + 1:i + 3] == [("t", lights), ("t", order)]
+    start, end, count = page.layout_.section_info[sec.id]
+    assert count == 2 and start == p.nodes[lights].start and end == p.end_date(order)
+    p.update_section(sec.id, undoable=False, collapsed=True)
+    page.refresh()
+    assert ("t", lights) not in page.layout_.rows and ("s", sec.id) in page.layout_.rows
+    p.delete_section(sec.id)
+    assert p.nodes[lights].section is None
+
+
+def test_gantt_only_task_link_and_put_on_flowchart(window, app):
+    from flowboard.gantt import C_DEPS
+    p, page, scene = window.project, window.gantt, window.scene
+    review = next(n.id for n in p.nodes.values() if n.text == "Client review")
+    t = page.add_task(start=date(2026, 12, 1))
+    p.update_node(t.id, text="Write user manual", duration=3)
+    assert t.id not in scene.node_items                  # not on the board
+    row = page.layout_.rows.index(("t", t.id))
+    page.model.setData(page.model.index(row, C_DEPS), f"{review}")   # depends on review
+    assert any(e.src == review and e.dst == t.id for e in p.edges.values())
+    assert p.nodes[t.id].start > p.end_date(review)      # auto-shift pushed it after
+    window.place_on_flowchart([t.id])
+    assert p.nodes[t.id].on_flow and t.id in scene.node_items
+    assert any(e.src == review and e.dst == t.id for e in p.edges.values())
+    assert len(scene.edge_items) == len(p.edges)         # the link shows on the board
+    p.update_node(t.id, on_flow=False)                   # and can go back again
+    assert t.id not in scene.node_items
+
+
+def test_timeline_range_is_user_defined(window, app):
+    p, page = window.project, window.gantt
+    p.set_settings(undoable=False, gantt_start="2026-01-01", gantt_end="2028-06-30")
+    page.refresh()
+    L = page.layout_
+    assert L.first == date(2026, 1, 1) and L.last == date(2028, 6, 30)
+    p.set_settings(undoable=False, gantt_day_width=0.8)   # "Years" zoom
+    page.refresh()
+    window.gantt.chart.grab()                             # paints without error
+    p.set_settings(undoable=False, gantt_start=None, gantt_end=None)
+    page.refresh()
+    assert page.layout_.first <= date(2026, 11, 30)
+
+
+def test_sections_from_heading_boxes(window):
+    p = window.project
+    head = next(n.id for n in p.nodes.values() if n.text.startswith("Determine the required"))
+    n = p.sections_from_headings([head])
+    assert n >= 8
+    assert not p.nodes[head].in_gantt
+    sec = next(iter(p.sections.values()))
+    assert sec.name.startswith("Determine")
+    assert p.nodes[next(i for i in p.nodes if p.nodes[i].text == "Client review")].section == sec.id
+
+
+def test_version1_files_still_open(app):
+    from flowboard.model import Project
+    path = os.path.join(os.path.dirname(__file__), "data", "version1_board.flow")
+    if os.path.exists(path):
+        p = Project()
+        p.open(path)
+        assert p.nodes and all(n.on_flow for n in p.nodes.values())
+
+
+def test_due_dates_and_box_date_display(window, app):
+    from flowboard.gantt import C_DUE
+    p, page, scene = window.project, window.gantt, window.scene
+    nid = next(n.id for n in p.nodes.values() if n.text == "Research lights")
+    n = p.nodes[nid]
+    item = scene.node_items[nid]
+    text = lambda: " ".join(t for t, _ in item._schedule_lines(p.nodes[nid], 1000))
+    assert "→" in text()                                  # start and end both shown
+    p.set_settings(undoable=False, box_date_style="labelled")
+    assert "Start" in text() and "End" in text()
+    # due date set from the Gantt table, before the task can finish -> late
+    page.refresh()
+    row = page.layout_.rows.index(("t", nid))
+    page.model.setData(page.model.index(row, C_DUE), to_q(n.start))
+    assert p.nodes[nid].deadline == n.start and nid in p.late_tasks()
+    lines = item._schedule_lines(p.nodes[nid], 1000)
+    assert any(late for _, late in lines) and "Due" in text()
+    page.refresh()
+    assert nid in page.layout_.late
+    page.chart.grab()                                     # paints the flags/hatching
+    # per-box hide beats the board setting, and the board can hide everything
+    p.update_node(nid, show_dates="hide")
+    assert "Due" not in text() and "Start" not in text()
+    p.update_node(nid, show_dates="default")
+    p.set_settings(undoable=False, show_schedule=False, show_people=False)
+    assert item._schedule_lines(p.nodes[nid], 1000) == []
+    p.update_node(nid, show_dates="show")
+    assert "Start" in text()
+
+
+def to_q(d):
+    from PySide6.QtCore import QDate
+    return QDate(d.year, d.month, d.day)
+
+
+# ------------------------------------------------------------ hand-routed arrows
+def _board(app):
+    from flowboard.canvas import FlowScene, FlowView
+    from flowboard.model import Project
+    p = Project()
+    scene = FlowScene(p)
+    view = FlowView(scene)
+    view.resize(900, 700)
+    view.show()
+    return p, scene, view
+
+
+def test_drag_an_arrow_like_a_trace(app):
+    from PySide6.QtCore import QPointF
+    p, scene, view = _board(app)
+    a = p.add_node("box", 0, 0, "M")
+    b = p.add_node("box", 400, 300, "M")
+    e = p.add_edge(a.id, b.id)
+    item = scene.edge_items[e.id]
+    # auto route: across from a's right side, then down into b
+    (x0, y0), (x1, y1) = item.pts[0], item.pts[1]
+    assert y0 == y1                                      # first run is horizontal
+    grab = view.mapFromScene(QPointF((x0 + x1) / 2, y0))
+    drop = view.mapFromScene(QPointF((x0 + x1) / 2 + 50, y0 + 30))   # sideways part ignored
+    QTest.mousePress(view.viewport(), Qt.LeftButton, Qt.NoModifier, grab)
+    QTest.mouseMove(view.viewport(), view.mapFromScene(QPointF((x0 + x1) / 2 + 5, y0 + 10)))
+    QTest.mouseMove(view.viewport(), drop)
+    QTest.mouseRelease(view.viewport(), Qt.LeftButton, Qt.NoModifier, drop)
+    edge = p.edges[e.id]
+    assert edge.style == "manual" and edge.points
+    assert item.pts[0][1] == y0 + 30 and item.pts[0][0] == x0     # slid down, still on a's side
+    # moving both boxes together carries the hand-made shape with them
+    before = [tuple(q) for q in edge.points]
+    scene.select_ids([a.id, b.id])
+    scene.nudge(100, 0)
+    assert [tuple(q) for q in p.edges[e.id].points] == [(x + 100, y) for x, y in before]
+    # undo puts the automatic route back
+    p.undo()
+    p.undo()
+    assert p.edges[e.id].style == "auto"
+
+
+def test_gaps_at_crossings_and_unrelated_boxes(app):
+    p, scene, view = _board(app)
+    a = p.add_node("box", 0, 200, "M")          # horizontal arrow a -> b
+    b = p.add_node("box", 600, 200, "M")
+    c = p.add_node("box", 300, 0, "S")          # vertical arrow c -> d crossing it
+    d = p.add_node("box", 300, 500, "S")
+    h = p.add_edge(a.id, b.id)
+    v = p.add_edge(c.id, d.id)
+    scene.reroute_all()
+    assert scene.edge_items[h.id].gaps and not scene.edge_items[v.id].gaps
+    # a box sitting on the line the arrow can't avoid: hand-route straight through it
+    blocker = p.add_node("box", 450, 200, "S")
+    p.update_edge(h.id, style="manual", points=[[350, 250], [560, 250]])
+    scene.reroute_all()
+    r = scene.node_items[blocker.id].scene_rect()
+    assert any(g.contains(r) for g in scene.edge_items[h.id].gaps)
+
+
+def test_cursor_is_always_set_over_boxes(app):
+    from PySide6.QtCore import QPointF
+    p, scene, view = _board(app)
+    a = p.add_node("box", 0, 0, "M")
+    view.update_cursor(view.mapFromScene(QPointF(100, 50)))
+    assert view.viewport().cursor().shape() == Qt.ArrowCursor
+    item = scene.node_items[a.id]
+    item.setSelected(True)
+    view.update_cursor(view.mapFromScene(QPointF(a.w, a.h)))     # resize corner
+    assert view.viewport().cursor().shape() == Qt.SizeFDiagCursor
+
+
+def test_shuffle_gantt_rows(window, app):
+    p, page = window.project, window.gantt
+    window.tabs.setCurrentIndex(1)
+    page.refresh()
+    tasks = page.layout_.task_rows()
+    first, second, last = tasks[0], tasks[1], tasks[-1]
+    # drop the last row in front of the first (table drag and drop)
+    page.move_rows([page.layout_.rows.index(("t", last))], 0)
+    page.refresh()
+    assert page.layout_.task_rows()[0] == last
+    # Alt+Down moves the selected row down one
+    page._select_rows({last})
+    QTest.keyClick(page.table, Qt.Key_Down, Qt.AltModifier)
+    page.refresh()
+    assert page.layout_.task_rows()[:2] == [first, last]
+    # dragging a bar straight down in the chart moves the row
+    chart = page.chart
+    r = page.layout_.rows.index(("t", first))
+    rect = chart.gp.bar_rect(r, first)
+    start = QPoint(int(rect.center().x()), int(rect.center().y()))
+    end = QPoint(start.x(), start.y() + 30 * 3)          # three rows down
+    QTest.mousePress(chart, Qt.LeftButton, Qt.NoModifier, start)
+    QTest.mouseMove(chart, QPoint(start.x(), start.y() + 30))
+    QTest.mouseMove(chart, end)
+    old_start = p.nodes[first].start
+    QTest.mouseRelease(chart, Qt.LeftButton, Qt.NoModifier, end)
+    page.refresh()
+    assert page.layout_.task_rows().index(first) == 3          # landed three rows lower
+    assert p.nodes[first].start == old_start             # dates untouched
+    # one-click back to automatic order
+    p.reset_row_order()
+    page.refresh()
+    assert page.layout_.task_rows() == tasks
+
+
+# -------------------------------------------------------------- selection
+def test_shift_click_and_filtered_drag_selection(app):
+    from PySide6.QtCore import QPointF
+    p, scene, view = _board(app)
+    view.filter_bar.hide()
+    a = p.add_node("box", 0, 0, "S", color="#DBEAFE")
+    b = p.add_node("box", 200, 0, "S")
+    n = p.add_node("note", 400, 0)
+    e = p.add_edge(a.id, b.id)
+    centre = lambda nd: view.mapFromScene(QPointF(nd.x + nd.w / 2, nd.y + nd.h / 2))
+    QTest.mouseClick(view.viewport(), Qt.LeftButton, Qt.NoModifier, centre(a))
+    QTest.mouseClick(view.viewport(), Qt.LeftButton, Qt.ShiftModifier, centre(b))
+    assert set(scene.selected_node_ids()) == {a.id, b.id}
+    QTest.mouseClick(view.viewport(), Qt.LeftButton, Qt.ShiftModifier, centre(b))   # toggles off
+    assert scene.selected_node_ids() == [a.id]
+
+    def drag(mods=Qt.NoModifier):
+        start = view.mapFromScene(QPointF(-40, -40))
+        end = view.mapFromScene(QPointF(700, 300))
+        QTest.mousePress(view.viewport(), Qt.LeftButton, mods, start)
+        QTest.mouseMove(view.viewport(), view.mapFromScene(QPointF(10, 10)))
+        QTest.mouseMove(view.viewport(), end)
+        QTest.mouseRelease(view.viewport(), Qt.LeftButton, mods, end)
+
+    drag()
+    assert set(scene.selected_node_ids()) == {a.id, b.id, n.id} and scene.selected_edge_ids() == [e.id]
+    view.filter.arrows = view.filter.notes = False                # boxes only
+    drag()
+    assert set(scene.selected_node_ids()) == {a.id, b.id} and not scene.selected_edge_ids()
+    view.filter.color = "#DBEAFE"                                 # only blue boxes
+    drag()
+    assert scene.selected_node_ids() == [a.id]
+    view.filter = type(view.filter)()                             # back to everything
+    view.filter.notes = True
+    scene.select_ids([a.id])
+    view.filter.boxes = view.filter.arrows = False
+    drag(Qt.ShiftModifier)                                        # Shift+drag adds the note
+    assert set(scene.selected_node_ids()) == {a.id, n.id}
+    view.filter = type(view.filter)()
+    drag(Qt.AltModifier)                                          # Alt+drag removes everything
+    assert not scene.selectedItems()
+
+
+def test_narrow_and_select_similar(app):
+    p, scene, view = _board(app)
+    a = p.add_node("box", 0, 0, "S", color="#DBEAFE")
+    b = p.add_node("box", 200, 0, "S", color="#DBEAFE")
+    c = p.add_node("box", 400, 0, "S")
+    p.add_edge(a.id, c.id)
+    scene.select_where(lambda it: scene.item_color(it) == "#DBEAFE")
+    assert set(scene.selected_node_ids()) == {a.id, b.id}
+    scene.select_ids([a.id, b.id, c.id])
+    scene.select_where(lambda it: it is scene.node_items[c.id], "narrow")
+    assert scene.selected_node_ids() == [c.id]
+    scene.select_linked(a.id)
+    assert set(scene.selected_node_ids()) == {a.id, c.id} and len(scene.selected_edge_ids()) == 1
+    scene.invert_selection()
+    assert scene.selected_node_ids() == [b.id]
+
+
+def test_gantt_shift_click_bars_multi_selects(window, app):
+    page = window.gantt
+    window.tabs.setCurrentIndex(1)
+    page.refresh()
+    t = page.layout_.task_rows()
+    page.select_node(t[0])
+    page.select_node(t[2], additive=True)
+    page.select_node(t[3], additive=True)
+    assert page.selected_task_ids() == [t[0], t[2], t[3]]
+    page.select_node(t[2], additive=True)                         # toggles off
+    assert page.selected_task_ids() == [t[0], t[3]]
+
+
+def test_gantt_text_size_for_presenting(window, app, tmp_path):
+    from flowboard import export, gantt
+    page = window.gantt
+    window.tabs.setCurrentIndex(1)
+    page.refresh()
+    h1, row1 = page.chart.height(), page.table.rowHeight(0)
+    pt1 = page.table.font().pointSizeF()
+    page.text_step(1)
+    page.text_step(1)
+    page.set_text_size(2.0)
+    page.refresh()
+    assert window.project.settings.gantt_text_scale == 2.0
+    assert page.table.rowHeight(0) == 2 * row1 and page.chart.height() > 1.8 * h1
+    assert abs(page.table.font().pointSizeF() - 2 * pt1) < 0.01
+    page.chart.grab()
+    # the scaled view still lines up for clicking: row under a bar's centre is that bar's row
+    L = page.layout_
+    nid = L.task_rows()[2]
+    rect = page.chart.gp.bar_rect(L.rows.index(("t", nid)), nid)
+    if rect:
+        assert page.chart._hit(rect.center())[2] == nid
+    assert export.export_pdf(str(tmp_path / "big.pdf"), export.ExportOptions(what="gantt"),
+                             window.project, window.scene) == 1
+    page.set_text_size(1.0)
+    page.refresh()
+    assert gantt.ROW_H == 30 and page.table.rowHeight(0) == row1
+
+
+def test_open_recent(window, tmp_path):
+    w = window
+    w._clear_recent()
+    paths = []
+    for name in ("one", "two", "three"):
+        path = str(tmp_path / f"{name}.flow")
+        w.project.save(path)
+        w._open_path(path)
+        paths.append(os.path.abspath(path))
+    assert w.recent_files() == paths[::-1]                    # newest first
+    w._open_path(paths[0])                                     # re-opening moves it to the top
+    assert w.recent_files()[0] == paths[0] and len(w.recent_files()) == 3
+    os.remove(paths[1])
+    w._fill_recent()
+    texts = [a.text() for a in w.recent_menu.actions()]
+    assert any("missing" in t for t in texts) and "Remove missing boards" in texts
+    w._prune_recent()
+    assert paths[1] not in w.recent_files()
+    w._clear_recent()
+    assert w.recent_files() == []
