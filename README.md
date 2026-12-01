@@ -78,7 +78,7 @@ Clients understand a picture faster than a spreadsheet, and you need dates and p
 ## Quick start
 
 ```bash
-git clone https://github.com/lambd15/flowboard.git
+git clone https://github.com/lambcd15/flowboard.git
 cd flowboard
 python -m venv .venv
 # Windows: .venv\Scripts\activate        macOS/Linux: source .venv/bin/activate
