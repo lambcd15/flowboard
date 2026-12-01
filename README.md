@@ -199,6 +199,6 @@ The test suite covers:
 
 ## License
 
-[MIT](LICENSE) © 2026 Christopher Lamb
+[MIT](LICENSE) © 2026 lambcd15
 
 You're free to use, change and share Flowboard, including in commercial work. The one condition is attribution: keep the copyright notice and licence text in any copy or substantial part you pass on.
