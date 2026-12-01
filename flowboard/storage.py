@@ -10,7 +10,7 @@ SQLite tool (e.g. "DB Browser for SQLite") or queried from Python:
           deadline, show_dates, gantt_row)
     sections(id, name, color, collapsed, sort_order)   Gantt sections
     node_people(node_id, person_id)       who is assigned to which box
-    edges(id, src, dst, label, color, style, dependency, points)
+    edges(id, src, dst, label, color, style, dependency, points, link, lag)
 
 Saving is crash-safe: the board is written to a temporary file first, the
 previous version is kept as <name>.flow.bak, and only then is the temporary
@@ -24,7 +24,8 @@ import os
 import shutil
 import sqlite3
 
-SCHEMA_VERSION = 5   # 2: sections, Gantt-only tasks; 3: due dates; 4: hand-routed arrows; 5: row order
+SCHEMA_VERSION = 6   # 2: sections, Gantt-only tasks; 3: due dates; 4: hand-routed arrows; 5: row order;
+                     # 6: parallel links and overlaps
 
 SCHEMA = """
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -71,7 +72,9 @@ CREATE TABLE edges (
     color TEXT NOT NULL,
     style TEXT NOT NULL DEFAULT 'auto',
     dependency INTEGER NOT NULL DEFAULT 1,
-    points TEXT NOT NULL DEFAULT '[]'      -- JSON bend points of a hand-routed arrow
+    points TEXT NOT NULL DEFAULT '[]',     -- JSON bend points of a hand-routed arrow
+    link TEXT NOT NULL DEFAULT 'seq',      -- 'seq' = target follows source, 'par' = may run in parallel
+    lag INTEGER NOT NULL DEFAULT 0         -- working days; negative = allowed overlap
 );
 """
 
@@ -79,7 +82,7 @@ NODE_COLS = ["id", "kind", "x", "y", "w", "h", "text", "color", "font_size", "z"
              "in_gantt", "start", "duration", "progress", "on_flow", "section",
              "deadline", "show_dates", "row"]
 BOOL_COLS = {"in_gantt", "on_flow"}
-EDGE_COLS = ["id", "src", "dst", "label", "color", "style", "dependency", "points"]
+EDGE_COLS = ["id", "src", "dst", "label", "color", "style", "dependency", "points", "link", "lag"]
 
 
 def save(data: dict, path: str) -> None:
@@ -155,6 +158,8 @@ def load(path: str) -> dict:
             e = dict(r)
             e["dependency"] = bool(e["dependency"])
             e["points"] = json.loads(e.get("points") or "[]")   # missing before version 4
+            e.setdefault("link", "seq")                         # missing before version 6
+            e.setdefault("lag", 0)
             edges.append(e)
     finally:
         con.close()

@@ -263,11 +263,25 @@ class PropertiesPanel(QWidget):
         self.edge_colors = ColorRow(edge_palette)
         self.edge_colors.picked.connect(lambda c: self._set_edges(color=c))
         form.addRow("Colour", self.edge_colors)
-        self.edge_dep = QCheckBox("Gantt dependency (target waits for source)")
-        self.edge_dep.setToolTip("Untick for informational arrows or feedback loops.\n"
-                                 "Non-dependency arrows are drawn dashed.")
-        self.edge_dep.toggled.connect(lambda on: self._set_edges(dependency=on))
-        form.addRow(self.edge_dep)
+        self.edge_link = QComboBox()
+        self.edge_link.addItem("Sequential – target starts after source", "seq")
+        self.edge_link.addItem("Parallel – can run at the same time (∥)", "par")
+        self.edge_link.addItem("Drawing only – not in the Gantt (dashed)", "none")
+        self.edge_link.setToolTip(
+            "Sequential: the Gantt keeps the target after the source. If you drag it to\n"
+            "overlap anyway, the overlap is kept and flagged with a purple hatch.\n"
+            "Parallel: the arrow still shows the flow, but the tasks may run side by side\n"
+            "with no flag.  Drawing only: for notes, feedback loops and the like.")
+        self.edge_link.activated.connect(self._link_chosen)
+        form.addRow("Gantt link", self.edge_link)
+        self.edge_overlap = QSpinBox()
+        self.edge_overlap.setRange(0, 999)
+        self.edge_overlap.setSuffix(" working days")
+        self.edge_overlap.setToolTip("How much the target may overlap the source (0 = none).\n"
+                                     "Set automatically when you drag a task to overlap.")
+        self.edge_overlap.valueChanged.connect(
+            lambda v: self._set_edges(coalesce="lag", lag=-v))
+        form.addRow("Overlap allowed", self.edge_overlap)
         v.addLayout(form)
         hint = QLabel("Drag a straight run of the arrow to slide it, drag a bend (●) to move it. "
                       "Double-click the arrow to add a bend, double-click a bend to remove it.")
@@ -405,7 +419,10 @@ class PropertiesPanel(QWidget):
         if self.edge_label.text() != e.label:
             self.edge_label.setText(e.label)
         self.edge_style.setCurrentIndex(max(0, self.edge_style.findData(e.style)))
-        self.edge_dep.setChecked(e.dependency)
+        kind = e.link if e.dependency else "none"
+        self.edge_link.setCurrentIndex(max(0, self.edge_link.findData(kind)))
+        self.edge_overlap.setValue(max(0, -e.lag))
+        self.edge_overlap.setEnabled(e.dependency and e.link == "seq")
 
     # ----------------------------------------------------------- writing
     def _set_nodes(self, coalesce=None, **changes):
@@ -453,6 +470,14 @@ class PropertiesPanel(QWidget):
                 self.refresh()
             return
         self._set_nodes(section=data)
+
+    def _link_chosen(self, _i):
+        kind = self.edge_link.currentData()
+        if kind == "none":
+            self._set_edges(dependency=False)
+        else:
+            self._set_edges(dependency=True, link=kind, **({"lag": 0} if kind == "par" else {}))
+        self.refresh()
 
     def _due_toggled(self, on):
         self.due_edit.setEnabled(on)
@@ -649,6 +674,9 @@ class SettingsDialog(QDialog):
         self.show_people = QCheckBox("Show people on flowchart boxes")
         self.show_people.setChecked(s.show_people)
         form.addRow(self.show_people)
+        self.flag_ov = QCheckBox("Flag tasks that overlap a task they follow (purple hatch)")
+        self.flag_ov.setChecked(s.flag_overlaps)
+        form.addRow(self.flag_ov)
         self.snap = QCheckBox("Snap boxes to grid")
         self.snap.setChecked(s.snap)
         form.addRow(self.snap)
@@ -680,7 +708,8 @@ class SettingsDialog(QDialog):
                                   box_date_style=self.date_style.currentData(),
                                   target_date=(from_qdate(self.target_edit.date()).isoformat()
                                                if self.target.isChecked() else None),
-                                  snap=self.snap.isChecked())
+                                  snap=self.snap.isChecked(),
+                                  flag_overlaps=self.flag_ov.isChecked())
         self.accept()
 
 

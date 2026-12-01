@@ -65,6 +65,7 @@ class MainWindow(QMainWindow):
         self.view.zoom_changed.connect(lambda z: self.zoom_label.setText(f"{z * 100:.0f}%"))
         self.project.dirty_changed.connect(lambda _: self._update_title())
         self.project.changed.connect(self._changed)
+        self.project.overlap_set.connect(self._overlap_message)
 
         # autosave: once a board has a file name, changes are saved ~1.5 s later
         self.autosave = QTimer(self, singleShot=True, interval=1500)
@@ -269,6 +270,12 @@ class MainWindow(QMainWindow):
         if item:
             self.view.centerOn(item.scene_rect().center())
         self.view.setFocus()
+
+    def _overlap_message(self, src, dst, days):
+        p = self.project
+        name = lambda i: " ".join(p.nodes[i].text.split())[:40] or f"#{i}"
+        self.status(f"⧉ “{name(dst)}” now overlaps “{name(src)}” by {days} working day(s) – kept and "
+                    "flagged. Right-click it in the Gantt to remove the overlap, or make the link parallel.")
 
     def place_on_flowchart(self, ids):
         n = self.scene.place_on_board(ids)

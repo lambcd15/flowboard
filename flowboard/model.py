@@ -80,7 +80,9 @@ class Edge:
     label: str = ""
     color: str = DEFAULT_EDGE_COLOR
     style: str = "auto"          # see EDGE_STYLES
-    dependency: bool = True      # counts as a Gantt dependency
+    dependency: bool = True      # counts in the Gantt (False = just a drawing)
+    link: str = "seq"            # "seq": target follows source; "par": may run in parallel
+    lag: int = 0                 # working days; negative = overlap allowed (set by dragging)
     points: list = field(default_factory=list)   # bends [[x, y], ...] for style "manual"
 
 
@@ -129,6 +131,7 @@ class Settings:
     show_people: bool = True      # show assigned people under box text
     box_date_style: str = "range"  # "range": 1 Dec → 7 Dec   "labelled": Start 1 Dec · End 7 Dec
     target_date: str | None = None  # ISO date the whole job is working towards
+    flag_overlaps: bool = True    # hatch tasks that overlap a task they follow
     snap: bool = True             # snap boxes to a 10-unit grid
     gantt_day_width: int = 24
     gantt_color_by: str = "box"   # "box" or "person"
@@ -169,6 +172,7 @@ class Project(QObject):
     reset = Signal()              # everything replaced (open / undo / redo)
     changed = Signal()            # any change at all
     dirty_changed = Signal(bool)
+    overlap_set = Signal(int, int, int)   # predecessor, task, working days of overlap
 
     def __init__(self):
         super().__init__()
@@ -373,6 +377,9 @@ class Project(QObject):
                 setattr(node, k, v)
             schedule_touched |= bool(SCHEDULE_FIELDS & ch.keys())
             self.node_changed.emit(nid)
+        for nid, ch in real.items():
+            if "start" in ch:
+                self._record_overlaps(nid)
         if schedule_touched:
             self._auto_shift()
         self._touched()
@@ -439,7 +446,7 @@ class Project(QObject):
         for k, v in diff.items():
             setattr(edge, k, v)
         self.edge_changed.emit(eid)
-        if {"src", "dst", "dependency"} & diff.keys():
+        if {"src", "dst", "dependency", "link", "lag"} & diff.keys():
             self._auto_shift()
         self._touched()
 
@@ -684,6 +691,79 @@ class Project(QObject):
         self.update_many({n.id: {"row": None} for n in self.nodes.values()
                           if n.row is not None and (section is ... or n.section == section)})
 
+    def _record_overlaps(self, nid: int):
+        """The user has just set this task's start.  If that makes it overlap
+        a task it follows, keep the overlap (so auto-shift won't push it back)
+        and flag it.  Starting after the predecessor clears the overlap."""
+        n = self.nodes.get(nid)
+        if not (n and n.is_task and n.start):
+            return
+        cal = self.calendar()
+        for e in self.edges.values():
+            if e.dst != nid or not e.dependency or e.link != "seq":
+                continue
+            src = self.nodes.get(e.src)
+            if not (src and src.is_task and src.start):
+                continue
+            ov = cal.overlap_days(src.start, src.duration, n.start)
+            lag = -ov if ov else (0 if e.lag < 0 else e.lag)
+            if lag != e.lag:
+                e.lag = lag
+                self.edge_changed.emit(e.id)
+                if ov:
+                    self.overlap_set.emit(e.src, nid, ov)
+
+    def remove_overlap(self, node_ids) -> int:
+        """Make these tasks start after the tasks they follow again."""
+        ids = set(node_ids)
+        cal = self.calendar()
+        with self.batch():
+            edges = [e for e in self.edges.values()
+                     if e.dst in ids and e.dependency and e.link == "seq" and e.lag < 0]
+            for e in edges:
+                self.update_edge(e.id, lag=0)
+            moves = {}
+            for (s, d), _ov in self.overlaps().items():
+                if d in ids:
+                    a = self.nodes[s]
+                    start = cal.day_after(cal.end_date(a.start, a.duration))
+                    moves[d] = max(start, moves.get(d, start))
+            if moves:
+                self.update_many({d: {"start": st} for d, st in moves.items()})
+        return len(edges) + len(moves)
+
+    def set_link_kind(self, src: int, dst: int, kind: str):
+        """'seq' (follows), 'par' (may run in parallel) for the arrow src -> dst."""
+        for e in self.edges.values():
+            if e.src == src and e.dst == dst:
+                self.update_edge(e.id, link=kind, lag=0 if kind == "par" else e.lag, dependency=True)
+
+    def constraints(self) -> list[tuple[int, int, int]]:
+        """Date rules between tasks: (predecessor, task, lag).  Only
+        sequential links count; parallel links just show the flow."""
+        seq = [e for e in self.edges.values() if e.dependency and e.link == "seq"]
+        pairs = schedule.task_dependencies(self.task_ids(), [(e.src, e.dst) for e in seq])
+        direct = {(e.src, e.dst): e.lag for e in seq}
+        return [(a, b, direct.get((a, b), 0)) for a, b in pairs]
+
+    def parallel_links(self) -> set[tuple[int, int]]:
+        tasks = set(self.task_ids())
+        return {(e.src, e.dst) for e in self.edges.values()
+                if e.dependency and e.link == "par" and e.src in tasks and e.dst in tasks}
+
+    def overlaps(self) -> dict:
+        """{(predecessor, task): working days of overlap} for sequential links
+        where the task starts before its predecessor has finished."""
+        cal = self.calendar()
+        out = {}
+        for s, d, _lag in self.constraints():
+            a, b = self.nodes[s], self.nodes[d]
+            if a.start and b.start:
+                ov = cal.overlap_days(a.start, a.duration, b.start)
+                if ov:
+                    out[(s, d)] = ov
+        return out
+
     def _task_table(self):
         return {i: (self.nodes[i].start, self.nodes[i].duration) for i in self.task_ids()}
 
@@ -691,7 +771,7 @@ class Project(QObject):
         """If 'keep dependants after predecessors' is on, push tasks later."""
         if not self.settings.auto_shift:
             return
-        changes = schedule.auto_schedule(self._task_table(), self.dependencies(),
+        changes = schedule.auto_schedule(self._task_table(), self.constraints(),
                                          self.calendar(), date.today(),
                                          self._position_key, fill_unscheduled=False)
         for nid, start in changes.items():
@@ -703,7 +783,7 @@ class Project(QObject):
         button).  Returns how many tasks changed."""
         starts = [s for s, _ in self._task_table().values() if s]
         default_start = default_start or (min(starts) if starts else date.today())
-        changes = schedule.auto_schedule(self._task_table(), self.dependencies(),
+        changes = schedule.auto_schedule(self._task_table(), self.constraints(),
                                          self.calendar(), default_start,
                                          self._position_key, fill_unscheduled=True)
         if changes:
@@ -711,7 +791,7 @@ class Project(QObject):
         return len(changes)
 
     def conflicts(self) -> set[tuple[int, int]]:
-        return schedule.conflicts(self._task_table(), self.dependencies(), self.calendar())
+        return set(self.overlaps())
 
     def end_date(self, nid: int) -> date | None:
         n = self.nodes[nid]

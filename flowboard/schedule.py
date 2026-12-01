@@ -7,6 +7,9 @@ duration    Number of *working* days the task takes (minimum 1).
             Start and end dates are both inclusive, so a 1-day task
             starts and ends on the same day.
 dependency  An arrow A -> B means "B can't start until A is finished".
+            A link can carry an overlap (negative lag): with 2 days of
+            overlap B may start 2 working days before A finishes.
+            "Parallel" links only show the flow; they don't constrain dates.
 calendar    Decides which days are working days (weekends and listed
             holidays can be skipped).
 """
@@ -64,6 +67,32 @@ class Calendar:
                 count += 1
             d += timedelta(days=1)
         return count
+
+    def add_workdays(self, d: date, n: int) -> date:
+        """Move n working days from d.  n=1 is the next working day after d,
+        n=0 is d itself (or the next working day), n=-1 the one before d."""
+        if n > 0:
+            count = 0
+            while count < n:
+                d += timedelta(days=1)
+                if self.is_workday(d):
+                    count += 1
+            return d
+        if n == 0:
+            return self.next_workday(d)
+        count = 0
+        while count < -n:
+            d -= timedelta(days=1)
+            if self.is_workday(d):
+                count += 1
+        return d
+
+    def overlap_days(self, pred_start: date, pred_duration: int, start: date) -> int:
+        """How many working days a task starting on `start` overlaps the
+        predecessor (0 = it starts after the predecessor has finished)."""
+        end = self.end_date(pred_start, pred_duration)
+        start = self.next_workday(start)
+        return self.workdays_between(start, end) if start <= end else 0
 
     def prev_workday(self, d: date) -> date:
         """Return d itself if it is a working day, otherwise the one before."""
@@ -178,6 +207,8 @@ def auto_schedule(tasks: dict[int, tuple[date | None, int]],
       With fill_unscheduled=False they are left alone, and unscheduled
       predecessors are ignored.
     """
+    lags = {(dep[0], dep[1]): (dep[2] if len(dep) > 2 else 0) for dep in deps}
+    deps = list(lags)
     order, ignored = topo_order(tasks.keys(), deps, sort_key)
     ignored_set = set(ignored)
     preds: dict[int, list[int]] = {i: [] for i in tasks}
@@ -189,9 +220,10 @@ def auto_schedule(tasks: dict[int, tuple[date | None, int]],
     changes: dict[int, date] = {}
     for t in order:
         start, duration = starts[t], tasks[t][1]
-        pred_ends = [cal.end_date(starts[p], tasks[p][1])
-                     for p in preds[t] if starts[p] is not None]
-        earliest = cal.day_after(max(pred_ends)) if pred_ends else None
+        # earliest start allowed by each predecessor (overlap = negative lag)
+        limits = [cal.add_workdays(cal.end_date(starts[p], tasks[p][1]), 1 + lags[(p, t)])
+                  for p in preds[t] if starts[p] is not None]
+        earliest = max(limits) if limits else None
 
         if start is None:
             if not fill_unscheduled:
@@ -210,7 +242,8 @@ def conflicts(tasks: dict[int, tuple[date | None, int]],
               deps: list[tuple[int, int]], cal: Calendar) -> set[tuple[int, int]]:
     """Dependencies where the follower starts before the predecessor ends."""
     bad = set()
-    for s, d in deps:
+    for dep in deps:
+        s, d = dep[0], dep[1]
         if s not in tasks or d not in tasks:
             continue
         s_start, s_dur = tasks[s]

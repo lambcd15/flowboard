@@ -13,6 +13,7 @@ Change a date in either view and the other updates straight away.
 ![Storage](https://img.shields.io/badge/storage-SQLite-003B57?logo=sqlite&logoColor=white)
 ![Tests](https://img.shields.io/badge/tests-pytest-0A9EDC?logo=pytest&logoColor=white)
 ![Cost](https://img.shields.io/badge/cost-%240%20forever-success)
+![License](https://img.shields.io/badge/license-MIT-blue)
 
 <img src="docs/images/flowchart.png" alt="The flowchart page: boxes, notes and arrows on an endless board, with the properties panel on the right" width="100%">
 
@@ -54,6 +55,7 @@ Clients understand a picture faster than a spreadsheet, and you need dates and p
 - Link tasks by typing IDs, or by dragging from a bar's dot to another bar
 - Working-day maths (skips weekends and your holidays), auto-schedule, and *keep dependants after predecessors*
 - **Due dates** with red flags and hatched overrun, plus a whole-job **target date**
+- **Overlaps on purpose:** drag a task to start before the one it follows and the overlap is kept and cross-hatched in purple. You can also mark the link **parallel (∥)** so the tasks run side by side with no flag.
 - Timeline from days to years, any date range you choose, and text scaled from 85% to 300% for presenting
 
 </td>
@@ -199,6 +201,6 @@ The test suite covers:
 
 ## License
 
-[MIT](LICENSE) © 2026 lambcd15
+[MIT](LICENSE) © 2026 Christopher Lamb
 
 You're free to use, change and share Flowboard, including in commercial work. The one condition is attribution: keep the copyright notice and licence text in any copy or substantial part you pass on.

@@ -92,7 +92,12 @@ The **Properties** panel on the right edits whatever is selected:
 * **Boxes:** text, colour, size, text size, Gantt section, start date, duration, **due date**, % done and people.
   * *Due by* is the date the item must be finished by. Underneath it you see how many working days are to spare, or how late the item is. **Schedule to finish on the due date** works backwards and sets the start for you.
   * *Dates on box* can be *Board setting*, *Show* or *Hide*, so you can hide dates on individual boxes (for example when showing a client) and keep them on others.
-* **Arrows:** label, colour and route. The route can be auto elbow, across-then-down, down-then-across, straight, or around the right/left side. The "around" routes suit feedback loops. Arrows also have a **Gantt dependency** setting. Untick it for arrows that are only informational or that loop back. Those arrows are drawn dashed.
+* **Arrows:** label, colour and route. The route can be auto elbow, across-then-down, down-then-across, straight, or around the right/left side. The "around" routes suit feedback loops. Each arrow also has a **Gantt link** setting:
+  * **Sequential** (the default): the target starts after the source finishes.
+  * **Parallel (∥):** the arrow still shows the flow, but the two tasks may run at the same time. The arrow gets a ∥ mark.
+  * **Drawing only:** dashed, and ignored by the Gantt. Use it for notes and feedback loops.
+
+  *Overlap allowed* shows how much the target may overlap the source.
 
 ### Gantt chart
 
@@ -166,7 +171,17 @@ The **ID** column is each task's permanent number.
 * Durations count working days. Weekends are skipped by default, and you can add holidays under *Edit → Board settings*.
 * **Keep dependants after predecessors** pushes later tasks back when an earlier one moves or grows. Tasks are never pulled earlier.
 * **Auto-schedule from links** dates every unscheduled task.
-* A task that starts before its predecessor finishes shows in **red**. A loop of links can't be scheduled, and the toolbar says where it was broken. Untick *Gantt dependency* on that arrow.
+* **Overlaps.** Tasks linked in sequence normally run one after the other. If you drag a task, or type a start date, so that it starts before the task it follows has finished, Flowboard **keeps the overlap** rather than pushing it back.
+  * The overlapping days are cross-hatched in **purple**, the bar gets a purple outline, and the link turns into a purple dashed line.
+  * The flowchart box shows *⧉ overlaps 2d*, and the toolbar counts the overlaps.
+  * The overlap stays as a fixed amount: if the earlier task grows, the later one moves with it and keeps the same overlap.
+  * Right-click the task for:
+    * **Remove overlap**, which starts it after the task it follows again.
+    * **Allow it: make those links parallel**, which keeps the flow arrow but drops the flag.
+    * **Links into this task**, to switch each incoming link between sequential and parallel.
+  * To turn the purple flags off for the whole board, use *Edit → Board settings*.
+* **Parallel links** are shown in the Gantt as teal dotted start-to-start connectors. They keep the row order but never move dates.
+* A loop of links can't be scheduled, and the toolbar says where it was broken. Set that arrow to *Drawing only*.
 
 ### Export and print
 
@@ -216,7 +231,7 @@ for text, start, days in con.execute("SELECT text, start_date, duration FROM nod
 | A single-letter shortcut does nothing | Click an empty part of the board first so it has keyboard focus |
 | A board won't open ("damaged") | Copy `name.flow.bak` to `name.flow` to restore the previous save |
 | Text looks tiny in a fitted PDF | The board is large for the page. Choose a bigger page or *Across pages at 100%* |
-| A bar won't move earlier | A predecessor ends later. Move that task, or untick *Gantt dependency* on the arrow |
+| A bar jumps back when moved earlier | That happens when you move the task it follows. Dragging the task itself keeps the overlap and flags it. If you want them side by side with no flag, set the link to *Parallel* |
 | Gantt rows are in a strange order | Rows follow the dependency arrows, then position on the board. Check the arrow directions. |
 | The app opens off-screen after changing monitors | Delete the saved window position: on Windows, the registry key `HKCU\Software\Flowboard`. On macOS, `~/Library/Preferences/com.flowboard.Flowboard.plist`. |
 

@@ -32,6 +32,7 @@ SELECT = QColor("#2563EB")
 TEXT_DARK = QColor("#1F2937")
 MUTED = QColor("#6B7280")
 LATE = QColor("#DC2626")
+OVERLAP_C = QColor("#7C3AED")
 GRID = 10            # snap grid
 DOT_SPACING = 20     # background dots
 HANDLE = 10          # resize handle size
@@ -201,9 +202,9 @@ class NodeItem(QGraphicsItem):
             p.setFont(f)
             muted = MUTED if text_color_for(fill) == TEXT_DARK else QColor("#E5E7EB")
             bottom = r.bottom() - 5
-            for text, late in reversed(lines):
+            for text, flag in reversed(lines):
                 line_rect = QRectF(r.left() + 6, bottom - fm.height(), r.width() - 12, fm.height())
-                p.setPen(LATE if late else muted)
+                p.setPen(LATE if flag == "late" else OVERLAP_C if flag == "overlap" else muted)
                 p.drawText(line_rect, Qt.AlignCenter, fm.elidedText(text, Qt.ElideRight, line_rect.width()))
                 bottom = line_rect.top()
             text_rect.setBottom(bottom - 2)
@@ -249,20 +250,25 @@ class NodeItem(QGraphicsItem):
             end = p.end_date(n.id)
             short = f"{fmt_day(n.start)} → {fmt_day(end)}"
             labelled = f"Start {fmt_day(n.start)} · End {fmt_day(end)}"
-            pieces.append((labelled if s.box_date_style == "labelled" and fits(labelled) else short, False))
+            pieces.append((labelled if s.box_date_style == "labelled" and fits(labelled) else short, None))
         if show_dates and n.deadline:
             slack = p.slack(n.id)
             late = slack is not None and slack < 0
-            pieces.append((("⚠ " if late else "") + f"Due {fmt_day(n.deadline)}", late))
+            pieces.append((("⚠ " if late else "") + f"Due {fmt_day(n.deadline)}",
+                           "late" if late else None))
+        if show_dates and n.start and s.flag_overlaps:
+            ov = max([d for (a, b), d in p.overlaps().items() if b == n.id], default=0)
+            if ov:
+                pieces.append((f"⧉ overlaps {ov}d", "overlap"))
         names = p.person_names(n.people) if s.show_people else []
         if names:
-            pieces.append((", ".join(names), False))
-        lines: list[tuple[str, bool]] = []
-        for text, late in pieces:
+            pieces.append((", ".join(names), None))
+        lines: list[tuple[str, str | None]] = []
+        for text, flag in pieces:
             if lines and fits(lines[-1][0] + " · " + text):
-                lines[-1] = (lines[-1][0] + " · " + text, lines[-1][1] or late)
+                lines[-1] = (lines[-1][0] + " · " + text, lines[-1][1] or flag)
             else:
-                lines.append((text, late))
+                lines.append((text, flag))
         return lines[:max(0, max_lines)]
 
     # -------------------------------------------------------------- mouse
@@ -515,6 +521,8 @@ class EdgeItem(QGraphicsItem):
         p.setBrush(color)
         p.drawPolygon(self._head)
         p.restore()
+        if e.dependency and e.link == "par":
+            self._paint_parallel_mark(p, color)
         if e.label:
             p.setPen(QPen(QColor(e.color).lighter(130), 1))
             p.setBrush(QColor("white"))
@@ -526,6 +534,25 @@ class EdgeItem(QGraphicsItem):
                        fm.elidedText(e.label, Qt.ElideRight, self._label_rect.width() - 8))
         if selected:
             self._paint_handles(p)
+
+    def _paint_parallel_mark(self, p, color):
+        """'∥' across the arrow: the boxes follow on in the flow but are
+        allowed to run at the same time."""
+        segs = list(zip(self.pts, self.pts[1:]))
+        if not segs:
+            return
+        (x0, y0), (x1, y1) = max(segs, key=lambda s: math.hypot(s[1][0] - s[0][0], s[1][1] - s[0][1]))
+        length = math.hypot(x1 - x0, y1 - y0) or 1
+        ux, uy = (x1 - x0) / length, (y1 - y0) / length
+        cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+        if not self._label_rect.isNull() and self._label_rect.contains(QPointF(cx, cy)):
+            cx, cy = x0 + (x1 - x0) * 0.25, y0 + (y1 - y0) * 0.25
+        p.setPen(QPen(color, 2.2, Qt.SolidLine, Qt.RoundCap))
+        for off in (-3.5, 3.5):
+            bx, by = cx + ux * off, cy + uy * off
+            # bars lean slightly so they read as "parallel" rather than "stop"
+            dx, dy = -uy * 7 + ux * 2.5, ux * 7 + uy * 2.5
+            p.drawLine(QPointF(bx - dx, by - dy), QPointF(bx + dx, by + dy))
 
     def _paint_handles(self, p):
         """Grips shown on a selected arrow: squares on straight runs (drag

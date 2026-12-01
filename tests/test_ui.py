@@ -472,3 +472,38 @@ def test_open_recent(window, tmp_path):
     assert paths[1] not in w.recent_files()
     w._clear_recent()
     assert w.recent_files() == []
+
+
+def test_drag_bar_into_predecessor_flags_overlap(window, app):
+    p, page = window.project, window.gantt
+    window.tabs.setCurrentIndex(1)
+    page.refresh()
+    a = next(n.id for n in p.nodes.values() if n.text == "Research lights")
+    b = next(n.id for n in p.nodes.values() if n.text == "Order lights")
+    chart = page.chart
+    r = page.layout_.rows.index(("t", b))
+    rect = chart.gp.bar_rect(r, b)
+    start = QPoint(int(rect.left() + 8), int(rect.center().y()))
+    end = start - QPoint(int(chart.gp.L.day_w * 2), 0)         # two days earlier
+    QTest.mousePress(chart, Qt.LeftButton, Qt.NoModifier, start)
+    QTest.mouseMove(chart, start - QPoint(6, 0))
+    QTest.mouseMove(chart, end)
+    QTest.mouseRelease(chart, Qt.LeftButton, Qt.NoModifier, end)
+    page.refresh()
+    assert (a, b) in page.layout_.conflicts                     # flagged, not pushed back
+    assert p.overlaps()[(a, b)] >= 1
+    chart.grab()                                                # paints the purple hatch
+    lines = window.scene.node_items[b]._schedule_lines(p.nodes[b], 1000)
+    assert any(flag == "overlap" for _, flag in lines)
+    # make the link parallel: still in the flow, no flag
+    p.set_link_kind(a, b, "par")
+    page.refresh()
+    assert not page.layout_.conflicts and (a, b) in page.layout_.parallel
+    window.scene.reroute_all()
+    edge = next(e for e in p.edges.values() if e.src == a and e.dst == b)
+    window.scene.edge_items[edge.id].update()
+    window.view.grab()                                          # paints the ∥ mark
+    # back to sequential, then remove the overlap: b starts after a again
+    p.set_link_kind(a, b, "seq")
+    page._remove_overlap([b])
+    assert p.overlaps() == {} and p.nodes[b].start > p.end_date(a)

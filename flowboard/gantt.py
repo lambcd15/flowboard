@@ -72,6 +72,8 @@ TEXT = QColor("#1F2937")
 MUTED = QColor("#6B7280")
 LINK = QColor("#2563EB")
 DUE = QColor("#B45309")      # due-date flags and the whole-job target line
+OVERLAP = QColor("#7C3AED")  # tasks that start before a task they follow has finished
+PARALLEL = QColor("#0D9488") # parallel links (allowed to run at the same time)
 ZOOMS = [("Days (wide)", 36), ("Days", 24), ("Weeks", 12), ("Months", 5),
          ("Quarters", 2), ("Years", 0.8)]
 MIN_DAY_W, MAX_DAY_W = 0.5, 60
@@ -94,6 +96,8 @@ class GanttLayout:
     section_info: dict = field(default_factory=dict)   # sid -> (start, end, count)
     outside: int = 0                                  # tasks outside a fixed range
     late: set = field(default_factory=set)            # tasks finishing after their due date
+    overlap_days: dict = field(default_factory=dict)  # (pred, task) -> working days of overlap
+    parallel: set = field(default_factory=set)        # (a, b) links that may run in parallel
     target: date | None = None                        # whole-job target date
 
     @property
@@ -171,10 +175,15 @@ def build_layout(project: Project, day_w: float, today: date | None = None,
         last = first + timedelta(days=30)
     outside = sum(1 for st, en in zip(starts, ends) if st < first or en > last)
 
-    conflicts = {c for c in project.conflicts() if c not in ignored_set}
+    overlap_days = {k: v for k, v in project.overlaps().items() if k not in ignored_set}
+    if not project.settings.flag_overlaps:
+        overlap_days = {}
+    conflicts = set(overlap_days)
     late = set(project.late_tasks())
     return GanttLayout(rows, deps, ignored, conflicts, first, (last - first).days + 1,
-                       day_w, section_info, outside, late, target)
+                       day_w, section_info=section_info, outside=outside, late=late,
+                       target=target, overlap_days=overlap_days,
+                       parallel=project.parallel_links())
 
 
 # ============================================================================
@@ -321,8 +330,25 @@ class GanttPainter:
             rd = self.bar_rect(row_of[d], d, preview)
             if not (rs and rd):
                 continue
+            if (s, d) in self.L.parallel:
+                # parallel: start-to-start, dotted – "these run side by side"
+                x1, y1 = rs.left(), rs.center().y()
+                x2, y2 = rd.left(), rd.center().y()
+                xm = min(x1, x2) - S(8)
+                path = QPainterPath(QPointF(x1, y1))
+                path.lineTo(xm, y1)
+                path.lineTo(xm, y2)
+                path.lineTo(x2 - 1, y2)
+                p.setPen(QPen(PARALLEL, 1.4, Qt.DotLine))
+                p.setBrush(Qt.NoBrush)
+                p.drawPath(path)
+                p.setPen(Qt.NoPen)
+                p.setBrush(PARALLEL)
+                p.drawPolygon(QPolygonF([QPointF(x2, y2), QPointF(x2 - 6, y2 - 4),
+                                         QPointF(x2 - 6, y2 + 4)]))
+                continue
             bad = (s, d) in self.L.conflicts
-            color = CONFLICT if bad else QColor("#94A3B8")
+            color = OVERLAP if bad else QColor("#94A3B8")
             x1, y1 = rs.right(), rs.center().y()
             x2, y2 = rd.left(), rd.center().y()
             path = QPainterPath(QPointF(x1, y1))
@@ -337,7 +363,7 @@ class GanttPainter:
                 path.lineTo(x2 - 8, ym)
                 path.lineTo(x2 - 8, y2)
                 path.lineTo(x2 - 1, y2)
-            p.setPen(QPen(color, 1.4))
+            p.setPen(QPen(color, 1.4, Qt.DashLine if bad else Qt.SolidLine))
             p.setBrush(Qt.NoBrush)
             p.drawPath(path)
             p.setPen(Qt.NoPen)
@@ -346,6 +372,7 @@ class GanttPainter:
 
     def _paint_bars(self, p, preview, selected):
         conflict_targets = {d for _, d in self.L.conflicts}
+        cal = self.project.calendar()
         font = gfont(8)
         fm = QFontMetricsF(font)
         p.setFont(font)
@@ -358,10 +385,28 @@ class GanttPainter:
             n = self.project.nodes[nid]
             fill = self.bar_color(nid)
             late = nid in self.L.late
-            border = CONFLICT if (nid in conflict_targets or late) else fill.darker(150)
-            p.setPen(QPen(border, 2 if nid in conflict_targets or late or nid in selected else 1))
+            overlapped = nid in conflict_targets
+            border = CONFLICT if late else OVERLAP if overlapped else fill.darker(150)
+            p.setPen(QPen(border, 2 if overlapped or late or nid in selected else 1))
             p.setBrush(fill)
             p.drawRoundedRect(rect, 4, 4)
+            if overlapped and not (preview and preview[0] in (nid,)):
+                # the part of this task that runs while a task it follows is
+                # still going: purple cross-hatch
+                for (s, d) in self.L.conflicts:
+                    if d != nid:
+                        continue
+                    pn = self.project.nodes[s]
+                    p_end = cal.end_date(pn.start, pn.duration)
+                    x_end = self.names_w + self.L.x(p_end) + self.L.day_w
+                    span = QRectF(rect.left(), rect.top(), min(rect.right(), x_end) - rect.left(),
+                                  rect.height())
+                    if span.width() > 0:
+                        p.setPen(Qt.NoPen)
+                        p.setBrush(QColor(124, 58, 237, 45))
+                        p.drawRect(span)
+                        p.setBrush(QBrush(QColor(124, 58, 237, 170), Qt.DiagCrossPattern))
+                        p.drawRect(span)
             if late and not (preview and preview[0] == nid):
                 # the overrun past the due date is hatched red
                 x_due = self.names_w + self.L.x(n.deadline) + self.L.day_w
@@ -878,7 +923,7 @@ class GanttTableModel(QAbstractTableModel):
             return swatch_icon(col, 10)
         if role == Qt.ForegroundRole:
             if c == C_START and rid in self.conflict_ids:
-                return QColor(CONFLICT)
+                return QColor(OVERLAP)
             if c in (C_DUE, C_END) and rid in self.project.late_tasks():
                 return QColor(CONFLICT)
             if (not n.start and c in (C_START, C_END)) or c == C_ID:
@@ -889,7 +934,11 @@ class GanttTableModel(QAbstractTableModel):
             return f
         if role == Qt.ToolTipRole:
             if c == C_START and rid in self.conflict_ids:
-                return "Starts before a task it depends on has finished"
+                lines = [f"Overlaps #{s} {one_line(self.project.nodes[s].text)[:40]} by {days} "
+                         f"working day(s)" for (s, d), days in self.layout.overlap_days.items()
+                         if d == rid]
+                return "\n".join(lines) + ("\nRight-click → Remove overlap, or make the link "
+                                           "parallel to allow it without a flag.")
             if c == C_PEOPLE:
                 return "Double-click to assign people"
             if c == C_TASK:
@@ -1324,7 +1373,7 @@ class GanttPage(QWidget):
         self.to_flow.setEnabled(any(not self.project.nodes[i].on_flow for i in self.project.task_ids()))
         msgs = []
         if L.conflicts:
-            msgs.append(f"⚠ {len(L.conflicts)} task(s) start before a predecessor finishes")
+            msgs.append(f"⧉ {len(L.conflicts)} overlap(s) with a task they follow")
         if L.ignored:
             names = [one_line(self.project.nodes[d].text)[:20] for _, d in L.ignored]
             msgs.append("⟲ loop ignored at: " + ", ".join(names))
@@ -1475,6 +1524,10 @@ class GanttPage(QWidget):
     def move_to_section(self, node_ids, sid):
         self.project.update_many({i: {"section": sid} for i in node_ids})
 
+    def _remove_overlap(self, ids):
+        self.project.remove_overlap(ids)
+        self.message.emit("Overlap removed – the task now starts after the one it follows.")
+
     def _place_all(self):
         ids = [i for i in self.project.task_ids() if not self.project.nodes[i].on_flow]
         if ids:
@@ -1565,6 +1618,33 @@ class GanttPage(QWidget):
         one = len(ids) == 1
         m = QMenu(self)
         m.addAction("Add task below", lambda: self.add_task())
+        # links into these tasks: sequential or parallel, and overlaps
+        incoming = [e for e in p.edges.values()
+                    if e.dst in ids and e.dependency and e.src in p.nodes and p.nodes[e.src].is_task]
+        overlapped = [d for (s, d) in self.layout_.conflicts if d in ids] if self.layout_ else []
+        if overlapped:
+            m.addAction("Remove overlap (start after the task it follows)",
+                        lambda: self._remove_overlap(ids))
+            m.addAction("Allow it: make those links parallel (no flag)",
+                        lambda: [p.set_link_kind(s, d, "par")
+                                 for (s, d) in self.layout_.conflicts if d in ids])
+        if incoming:
+            links = m.addMenu("Links into this task" if one else "Links into these tasks")
+            for e in incoming:
+                name = one_line(p.nodes[e.src].text)[:40]
+                sub = links.addMenu(f"from #{e.src} {name}")
+                a1 = sub.addAction("Sequential – starts after it finishes",
+                                   lambda e=e: p.set_link_kind(e.src, e.dst, "seq"))
+                a2 = sub.addAction("Parallel – can run at the same time",
+                                   lambda e=e: p.set_link_kind(e.src, e.dst, "par"))
+                for a, k in ((a1, "seq"), (a2, "par")):
+                    a.setCheckable(True)
+                    a.setChecked(e.link == k)
+                if e.link == "seq" and e.lag < 0:
+                    sub.addSeparator()
+                    sub.addAction(f"Overlap allowed: {-e.lag} working day(s) – remove",
+                                  lambda e=e: p.remove_overlap([e.dst]))
+        m.addSeparator()
         order = m.addMenu("Move row")
         order.addAction("Up\tAlt+↑", lambda: self.nudge_rows(-1))
         order.addAction("Down\tAlt+↓", lambda: self.nudge_rows(1))

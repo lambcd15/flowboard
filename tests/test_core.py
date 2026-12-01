@@ -342,3 +342,46 @@ def test_row_order_saves(project, tmp_path):
     other = Project()
     other.open(path)
     assert other.gantt_groups()[None] == [b.id, a.id]
+
+
+# ------------------------------------------------- overlaps and parallel links
+def test_add_workdays():
+    cal = Calendar()
+    assert cal.add_workdays(FRI, 1) == date(2026, 12, 7)        # next working day
+    assert cal.add_workdays(FRI, 0) == FRI
+    assert cal.add_workdays(FRI, -1) == date(2026, 12, 3)
+    assert cal.overlap_days(MON, 5, date(2026, 12, 3)) == 2     # Thu+Fri
+
+
+def test_dragging_into_a_predecessor_keeps_and_flags_the_overlap(project):
+    a = project.add_node(start=MON, duration=5)                 # Mon-Fri
+    b = project.add_node(start=MON, duration=2)
+    e = project.add_edge(a.id, b.id)                            # pushed to next Mon
+    assert project.nodes[b.id].start == date(2026, 12, 7)
+    project.update_node(b.id, start=date(2026, 12, 3))          # user drags it to Thu
+    assert project.nodes[b.id].start == date(2026, 12, 3)       # not pushed back
+    assert project.edges[e.id].lag == -2
+    assert project.overlaps() == {(a.id, b.id): 2}
+    project.update_node(a.id, duration=6)                       # a grows a day...
+    assert project.nodes[b.id].start == date(2026, 12, 4)       # ...b keeps 2 days overlap
+    project.update_node(b.id, start=date(2026, 12, 14))         # dragged clear: overlap gone
+    assert project.edges[e.id].lag == 0 and project.overlaps() == {}
+
+
+def test_parallel_links_allow_overlap_without_flag(project):
+    a = project.add_node(start=MON, duration=5)
+    b = project.add_node(start=MON, duration=2)
+    e = project.add_edge(a.id, b.id, link="par")
+    assert project.nodes[b.id].start == MON                     # not pushed
+    assert project.overlaps() == {}
+    assert (a.id, b.id) in project.dependencies()               # still orders the rows
+    project.update_edge(e.id, link="seq")                       # back to sequential
+    assert project.nodes[b.id].start == date(2026, 12, 7)
+
+
+def test_auto_schedule_respects_overlap(project):
+    a = project.add_node(start=MON, duration=5)
+    b = project.add_node(duration=2)
+    project.add_edge(a.id, b.id, lag=-1)
+    project.auto_schedule(MON)
+    assert project.nodes[b.id].start == FRI                     # starts on a's last day
