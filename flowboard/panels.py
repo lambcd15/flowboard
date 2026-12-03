@@ -743,7 +743,7 @@ SHORTCUTS_HTML = """
 <h3>View</h3>
 <table cellspacing=4>
 <tr><td><b>Ctrl+wheel</b></td><td>Zoom at the mouse</td></tr>
-<tr><td><b>Ctrl+= / Ctrl+-</b></td><td>Zoom in / out</td></tr>
+<tr><td><b>Ctrl+= / Ctrl+-</b></td><td>Zoom in / out 5% (also the − / + by the zoom % in the status bar)</td></tr>
 <tr><td><b>Ctrl+0</b></td><td>100%</td></tr>
 <tr><td><b>F</b></td><td>Fit everything on screen</td></tr>
 <tr><td><b>Space+drag</b> or <b>middle-drag</b></td><td>Pan</td></tr>

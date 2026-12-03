@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <!-- Flowboard app icon: a flowchart box whose arrow flows into a Gantt timeline -->
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#3B82F6"/>
+      <stop offset="1" stop-color="#1E3A8A"/>
+    </linearGradient>
+    <linearGradient id="shine" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.18"/>
+      <stop offset="0.5" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+
+  <!-- tile -->
+  <rect x="16" y="16" width="480" height="480" rx="108" fill="url(#bg)"/>
+  <rect x="16" y="16" width="480" height="480" rx="108" fill="url(#shine)"/>
+
+  <!-- faint timeline grid -->
+  <g stroke="#FFFFFF" stroke-opacity="0.13" stroke-width="6">
+    <line x1="196" y1="268" x2="196" y2="430"/>
+    <line x1="292" y1="268" x2="292" y2="430"/>
+    <line x1="388" y1="268" x2="388" y2="430"/>
+  </g>
+
+  <!-- the flowchart box -->
+  <rect x="84" y="84" width="176" height="112" rx="22" fill="#FFFFFF"/>
+  <rect x="116" y="124" width="112" height="14" rx="7" fill="#93C5FD"/>
+  <rect x="116" y="150" width="76" height="14" rx="7" fill="#BFDBFE"/>
+
+  <!-- elbow arrow from the box into the timeline -->
+  <path d="M260 140 H342 Q366 140 366 164 V226" fill="none" stroke="#FFFFFF"
+        stroke-width="22" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M338 214 L366 250 L394 214 Z" fill="#FFFFFF" stroke="#FFFFFF"
+        stroke-width="10" stroke-linejoin="round"/>
+
+  <!-- Gantt bars, stepping down like a schedule -->
+  <rect x="84"  y="280" width="176" height="40" rx="20" fill="#FFFFFF"/>
+  <rect x="196" y="338" width="208" height="40" rx="20" fill="#FBBF24"/>
+  <rect x="300" y="396" width="128" height="40" rx="20" fill="#34D399"/>
+</svg>

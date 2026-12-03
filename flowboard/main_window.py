@@ -8,7 +8,7 @@ from PySide6.QtCore import QSettings, Qt, QTimer
 from PySide6.QtGui import QAction, QCursor, QKeySequence
 from PySide6.QtPrintSupport import QPrintDialog, QPrinter
 from PySide6.QtWidgets import (QDockWidget, QFileDialog, QLabel, QMainWindow, QMenu,
-                               QMessageBox, QScrollArea, QTabWidget)
+                               QMessageBox, QScrollArea, QTabWidget, QToolButton)
 
 from . import export
 from .canvas import FlowScene, FlowView
@@ -48,8 +48,26 @@ class MainWindow(QMainWindow):
         self.dock.setMinimumWidth(290)
         self.addDockWidget(Qt.RightDockWidgetArea, self.dock)
 
+        # flowchart zoom: −  100%  +   (each click is 5 percentage points)
+        self.zoom_minus = QToolButton()
+        self.zoom_minus.setText("−")
+        self.zoom_minus.setToolTip("Zoom out 5% (Ctrl+−)")
+        self.zoom_minus.setAutoRaise(True)
+        self.zoom_minus.setAutoRepeat(True)          # hold to keep zooming
+        self.zoom_minus.clicked.connect(lambda: self.view.zoom_out())
         self.zoom_label = QLabel("100%")
-        self.statusBar().addPermanentWidget(self.zoom_label)
+        self.zoom_label.setMinimumWidth(42)
+        self.zoom_label.setAlignment(Qt.AlignCenter)
+        self.zoom_label.setToolTip("Flowchart zoom – double-click the board's empty space "
+                                   "for a box; Ctrl+0 for 100%, F to fit")
+        self.zoom_plus = QToolButton()
+        self.zoom_plus.setText("+")
+        self.zoom_plus.setToolTip("Zoom in 5% (Ctrl+=)")
+        self.zoom_plus.setAutoRaise(True)
+        self.zoom_plus.setAutoRepeat(True)
+        self.zoom_plus.clicked.connect(lambda: self.view.zoom_in())
+        for w in (self.zoom_minus, self.zoom_label, self.zoom_plus):
+            self.statusBar().addPermanentWidget(w)
 
         self._build_actions()
 
@@ -324,6 +342,8 @@ class MainWindow(QMainWindow):
 
     def _tab_changed(self, i):
         self.dock.setVisible(i == 0)
+        for w in (self.zoom_minus, self.zoom_label, self.zoom_plus):
+            w.setVisible(i == 0)                 # flowchart zoom only matters there
         if i == 0:
             self.view.setFocus()
         self.scene.set_connect_mode(False)

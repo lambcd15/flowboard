@@ -32,7 +32,9 @@ python run_flowboard.py path/to/job.flow   # opens a specific board
 python examples/make_example.py            # creates examples/camera_rig.flow to explore
 ```
 
-On Windows you can make a desktop shortcut to `pythonw.exe run_flowboard.py` (inside `.venv\Scripts`) so that no console window appears.
+On Windows, run `powershell -ExecutionPolicy Bypass -File tools\make_shortcut.ps1` once. It creates Desktop and Start-menu shortcuts with the Flowboard icon that start the app without a console window.
+
+The icon files (SVG source, PNGs, `flowboard.ico` for Windows and `flowboard.icns` for macOS) are in `flowboard/resources/`.
 
 **File → Open recent** lists your last 12 boards, newest first. **Ctrl+Shift+1…9** opens the top nine directly. Boards that have been moved or deleted show as *(missing)*, and *Remove missing boards* tidies them away.
 
@@ -54,7 +56,7 @@ On Windows you can make a desktop shortcut to `pythonw.exe run_flowboard.py` (in
 | **Enter / F2**, double-click | Edit a box's text. Press **Esc** or **Ctrl+Enter** (or click away) to finish. |
 | **Del** | Delete. **Ctrl+D** duplicates. **Arrow keys** nudge (hold Shift for fine moves). |
 | **] / [** | Bring to front / send to back |
-| **Ctrl+wheel** | Zoom at the mouse. **F** fits everything on screen, **Ctrl+0** returns to 100%. |
+| **Ctrl+wheel** | Zoom at the mouse. **F** fits everything on screen, **Ctrl+0** returns to 100%. **Ctrl+= / Ctrl+−** and the **− / +** buttons beside the zoom % in the status bar step 5% at a time (hold a button to keep going). |
 | **Space+drag** / middle-drag | Pan |
 | **G** | Snap to grid on/off |
 | **T** / **Shift+T** | Show dates on boxes on/off / show people on boxes on/off |
@@ -159,7 +161,7 @@ The **ID** column is each task's permanent number.
 
 **Text size (for presenting).**
 
-* Use **Text: A− [100%] A+** on the Gantt toolbar to scale everything on the Gantt page together, from 85% to 300%: task names, dates, row heights, the date header, and the labels beside the bars.
+* Use **Text: A− [100%] A+** on the Gantt toolbar to scale everything on the Gantt page together, from 50% to 300%. A− and A+ step 5% at a time; the list has quick picks. It scales: task names, dates, row heights, the date header, and the labels beside the bars.
 * Shortcuts: **Ctrl+wheel** over the table, **Ctrl+Shift+wheel** over the chart, or **Ctrl+Shift+= / Ctrl+Shift+−** (**Ctrl+Shift+0** resets to 100%).
 * The size is saved with the board, and PDF/SVG exports of the Gantt use it too.
 * When the text gets bigger than a day is wide, the date header switches to weekly labels on its own. Zoom in (**Ctrl+wheel**) to get day numbers back.

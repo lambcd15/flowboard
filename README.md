@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="flowboard/resources/icon_128.png" alt="Flowboard icon" width="96">
+
 # Flowboard
 
 **Draw how a job fits together, then schedule it, in one place.**
@@ -28,7 +30,7 @@ Clients understand a picture faster than a spreadsheet, and you need dates and p
 - **One source of truth.** Every box on the flowchart can be a task on the Gantt chart, and every arrow is a dependency. Edit either one and both stay in step.
 - **Offline and private.** A board is one `.flow` file on your own computer, a plain SQLite database. There are no accounts, no cloud and no subscriptions.
 - **Keyboard-fast.** **B** adds a box and you start typing straight away. **Shift+B** adds the next step, already linked. Click the **+** on any side of a box to grow the flow in that direction.
-- **Presentation-ready.** You can export a PDF at any page size from A4 to A0, export SVG, or print. The Gantt text scales up to 300% for a meeting-room screen.
+- **Presentation-ready.** You can export a PDF at any page size from A4 to A0, export SVG, or print. The Gantt text scales in 5% steps up to 300% for a meeting-room screen.
 
 ## Features
 
@@ -90,7 +92,7 @@ python run_flowboard.py examples/camera_rig.flow
 
 Flowboard needs **Python 3.10+**. Its only dependency is **PySide6**, which is free (LGPL). The example board is a small camera-rig job with sections, people, due dates and a feedback loop. You can rebuild it at any time with `python examples/make_example.py`.
 
-> **Windows tip:** make a desktop shortcut to `.venv\Scripts\pythonw.exe run_flowboard.py` to start it without a console window.
+> **Windows:** run `powershell -ExecutionPolicy Bypass -File tools\make_shortcut.ps1` once. It puts a **Flowboard** shortcut, with the app icon, on your Desktop and in the Start menu, and the app starts without a console window. Right-click the shortcut and choose *Pin to taskbar* to keep it there.
 
 ## The 30-second tour
 

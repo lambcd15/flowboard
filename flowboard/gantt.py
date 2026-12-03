@@ -44,7 +44,9 @@ ROW_MIME = "application/x-flowboard-gantt-rows"
 HEADER_H = 46
 NAMES_W = 280          # task-name column width in exports
 HEAD_SPLIT = 22        # height of the month row in the date header
-TEXT_SCALES = [0.85, 1.0, 1.15, 1.3, 1.5, 1.75, 2.0, 2.5, 3.0]
+TEXT_SCALES = [0.85, 1.0, 1.15, 1.3, 1.5, 1.75, 2.0, 2.5, 3.0]   # quick picks in the list
+TEXT_STEP = 0.05                    # A− / A+ move 5 percentage points
+TEXT_MIN, TEXT_MAX = 0.5, 3.0
 
 
 def set_text_scale(scale: float):
@@ -1248,7 +1250,8 @@ class GanttPage(QWidget):
         bar2.addSpacing(10)
         bar2.addWidget(QLabel("Text"))
         smaller = QPushButton("A−")
-        smaller.setToolTip("Smaller Gantt text (Ctrl+Shift+−)")
+        smaller.setToolTip("Gantt text 5% smaller (Ctrl+Shift+−)")
+        smaller.setAutoRepeat(True)
         smaller.setFixedWidth(34)
         smaller.clicked.connect(lambda: self.text_step(-1))
         bar2.addWidget(smaller)
@@ -1260,7 +1263,8 @@ class GanttPage(QWidget):
         self.text_size.activated.connect(lambda _: self.set_text_size(self.text_size.currentData()))
         bar2.addWidget(self.text_size)
         bigger = QPushButton("A+")
-        bigger.setToolTip("Bigger Gantt text (Ctrl+Shift+=)")
+        bigger.setToolTip("Gantt text 5% bigger (Ctrl+Shift+=)")
+        bigger.setAutoRepeat(True)
         bigger.setFixedWidth(34)
         bigger.clicked.connect(lambda: self.text_step(1))
         bar2.addWidget(bigger)
@@ -1350,7 +1354,7 @@ class GanttPage(QWidget):
         self._apply_text_scale(s.gantt_text_scale)
         self._loading = True
         try:
-            self.text_size.setCurrentIndex(self.text_size.findData(s.gantt_text_scale))
+            self._sync_text_combo(s.gantt_text_scale)
             self.keep.setChecked(s.auto_shift)
             self.zoom.setCurrentIndex(self.zoom.findData(s.gantt_day_width))
             self.color_by.setCurrentIndex(max(0, self.color_by.findData(s.gantt_color_by)))
@@ -1403,16 +1407,27 @@ class GanttPage(QWidget):
 
     # ------------------------------------------------------------ text size
     def set_text_size(self, scale: float):
-        scale = max(TEXT_SCALES[0], min(TEXT_SCALES[-1], round(scale, 2)))
+        scale = max(TEXT_MIN, min(TEXT_MAX, round(scale, 2)))
         self.project.set_settings(undoable=False, gantt_text_scale=scale)
 
     def text_step(self, step: int):
-        cur = self.project.settings.gantt_text_scale
+        """A− / A+: to the next 5% mark (e.g. 100% -> 105%, 112% -> 110%)."""
+        pct = round(self.project.settings.gantt_text_scale * 100, 1)
+        unit = TEXT_STEP * 100
         if step > 0:
-            nxt = next((s for s in TEXT_SCALES if s > cur + 1e-6), TEXT_SCALES[-1])
+            nxt = (int(pct // unit) + 1) * unit
         else:
-            nxt = next((s for s in reversed(TEXT_SCALES) if s < cur - 1e-6), TEXT_SCALES[0])
-        self.set_text_size(nxt)
+            nxt = (int(-(-pct // unit)) - 1) * unit
+        self.set_text_size(nxt / 100)
+
+    def _sync_text_combo(self, scale: float):
+        """Show the current size in the list, adding it if it isn't a preset."""
+        values = sorted({round(v, 2) for v in TEXT_SCALES} | {round(scale, 2)})
+        if [self.text_size.itemData(i) for i in range(self.text_size.count())] != values:
+            self.text_size.clear()
+            for v in values:
+                self.text_size.addItem(f"{round(v * 100)}%", v)
+        self.text_size.setCurrentIndex(self.text_size.findData(round(scale, 2)))
 
     def _apply_text_scale(self, scale: float):
         """Resize the table and chart text, rows and headers."""

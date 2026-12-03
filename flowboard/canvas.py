@@ -1403,7 +1403,8 @@ class FilterBar(QFrame):
 # ============================================================================
 class FlowView(QGraphicsView):
     zoom_changed = Signal(float)
-    MIN_ZOOM, MAX_ZOOM = 0.08, 4.0
+    MIN_ZOOM, MAX_ZOOM = 0.05, 4.0
+    ZOOM_STEP = 0.05          # zoom buttons / Ctrl+= / Ctrl+- move 5 percentage points
 
     def __init__(self, scene: FlowScene):
         super().__init__(scene)
@@ -1436,11 +1437,21 @@ class FlowView(QGraphicsView):
         self.setTransformationAnchor(QGraphicsView.AnchorUnderMouse)
         self.zoom_changed.emit(self.zoom())
 
+    def _stepped(self, direction: int) -> float:
+        """Next 5% mark up or down (e.g. 87% -> 90% or 85%)."""
+        pct = round(self.zoom() * 100, 3)     # 99.9999999 is really 100
+        step = self.ZOOM_STEP * 100
+        if direction > 0:
+            nxt = (int(pct // step) + 1) * step
+        else:
+            nxt = (int(-(-pct // step)) - 1) * step     # ceil, then one step down
+        return nxt / 100
+
     def zoom_in(self):
-        self.set_zoom(self.zoom() * 1.25)
+        self.set_zoom(self._stepped(1))
 
     def zoom_out(self):
-        self.set_zoom(self.zoom() / 1.25)
+        self.set_zoom(self._stepped(-1))
 
     def zoom_actual(self):
         self.set_zoom(1.0)

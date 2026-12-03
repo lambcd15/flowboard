@@ -507,3 +507,29 @@ def test_drag_bar_into_predecessor_flags_overlap(window, app):
     p.set_link_kind(a, b, "seq")
     page._remove_overlap([b])
     assert p.overlaps() == {} and p.nodes[b].start > p.end_date(a)
+
+
+def test_zoom_buttons_step_five_percent(window, app):
+    v = window.view
+    v.set_zoom(1.0)
+    window.zoom_plus.click()
+    assert round(v.zoom() * 100) == 105
+    window.zoom_minus.click()
+    window.zoom_minus.click()
+    assert round(v.zoom() * 100) == 95
+    v.set_zoom(0.87)                       # odd value from Ctrl+wheel snaps to the 5% grid
+    v.zoom_in()
+    assert round(v.zoom() * 100) == 90
+    v.set_zoom(0.87)
+    v.zoom_out()
+    assert round(v.zoom() * 100) == 85
+    page = window.gantt
+    page.set_text_size(1.0)
+    page.text_step(1)
+    page.refresh()
+    assert window.project.settings.gantt_text_scale == 1.05
+    assert page.text_size.currentText() == "105%"
+    page.text_step(-1)
+    page.text_step(-1)
+    assert window.project.settings.gantt_text_scale == 0.95
+    page.set_text_size(1.0)
