@@ -732,6 +732,35 @@ class Project(QObject):
                 self.update_many({d: {"start": st} for d, st in moves.items()})
         return len(edges) + len(moves)
 
+    def link_edges(self, src: int, dst: int) -> list[int]:
+        """The arrows that make the Gantt link src -> dst: the direct arrow,
+        or - if the link runs through boxes/notes that aren't in the Gantt -
+        the arrows into dst on that route."""
+        direct = [e.id for e in self.edges.values() if e.src == src and e.dst == dst]
+        if direct:
+            return direct
+        tasks = set(self.task_ids())
+        out: dict = {}
+        for e in self.edges.values():
+            out.setdefault(e.src, []).append(e)
+        found, stack, seen = [], [src], set()
+        while stack:
+            n = stack.pop()
+            for e in out.get(n, []):
+                if e.dst == dst and n != src:
+                    found.append(e.id)
+                elif e.dst not in tasks and e.dst not in seen:
+                    seen.add(e.dst)
+                    stack.append(e.dst)
+        return found
+
+    def delete_link(self, src: int, dst: int) -> int:
+        """Remove the Gantt link src -> dst (and so its arrow on the flowchart)."""
+        ids = self.link_edges(src, dst)
+        if ids:
+            self.delete(edge_ids=ids)
+        return len(ids)
+
     def set_link_kind(self, src: int, dst: int, kind: str):
         """'seq' (follows), 'par' (may run in parallel) for the arrow src -> dst."""
         for e in self.edges.values():

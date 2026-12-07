@@ -152,6 +152,14 @@ Dropping a row into another section moves the task into that section. Dragging a
 
 The **ID** column is each task's permanent number.
 
+**Deleting links.** A link in the Gantt is the same arrow as on the flowchart, so deleting it removes both, and **Ctrl+Z** brings it back.
+
+* **Click a link line** in the chart to select it (it glows blue), then press **Delete**.
+* **Right-click a link line** for *Delete link*, *Sequential / Parallel*, *Remove overlap* and *Select both tasks*.
+* **Right-click a task** → *Links into this task* or *Links out of this task* → delete any one link.
+* **Clear the Depends on cell** (Del) to delete every link into a task.
+* If a link runs through a note or a box that isn't in the Gantt (A → note → B), deleting it removes only the arrow into B, so A's arrow to the note stays.
+
 **Both directions.**
 
 * **Gantt → flowchart:** *Build flowchart from Gantt tasks* (or right-click → *Put on flowchart*) lays the Gantt-only tasks out as linked boxes below your existing board. Layers follow the dependencies, and boxes are coloured by section.

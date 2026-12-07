@@ -26,7 +26,7 @@ from datetime import date, timedelta
 
 from PySide6.QtCore import (QAbstractTableModel, QDate, QItemSelectionModel, QMimeData, QModelIndex, QSize, QPointF, QRectF, Qt,
                             QTimer, Signal)
-from PySide6.QtGui import QBrush, QColor, QDrag, QFont, QFontMetricsF, QPainter, QPainterPath, QPen, QPolygonF
+from PySide6.QtGui import QBrush, QColor, QDrag, QFont, QPainterPathStroker, QFontMetricsF, QPainter, QPainterPath, QPen, QPolygonF
 from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QColorDialog, QComboBox, QDateEdit,
                                QFrame, QHBoxLayout, QHeaderView, QInputDialog, QLabel, QMenu,
                                QPushButton, QScrollArea, QSizePolicy, QSpinBox, QSplitter,
@@ -372,6 +372,8 @@ class GanttPainter:
 
     def _paint_dependencies(self, p, preview):
         row_of = {nid: r for r, (k, nid) in enumerate(self.L.rows) if k == "t"}
+        self.link_paths = []          # [(src, dst, path)] for clicking links
+        chosen = getattr(self, "selected_link", None)
         for s, d in self.L.deps:
             if s not in row_of or d not in row_of:      # hidden in a collapsed section
                 continue
@@ -388,6 +390,9 @@ class GanttPainter:
                 path.lineTo(xm, y1)
                 path.lineTo(xm, y2)
                 path.lineTo(x2 - 1, y2)
+                self.link_paths.append((s, d, path))
+                if chosen == (s, d):
+                    self._paint_link_selected(p, path)
                 p.setPen(QPen(PARALLEL, 1.4, Qt.DotLine))
                 p.setBrush(Qt.NoBrush)
                 p.drawPath(path)
@@ -412,12 +417,33 @@ class GanttPainter:
                 path.lineTo(x2 - 8, ym)
                 path.lineTo(x2 - 8, y2)
                 path.lineTo(x2 - 1, y2)
+            self.link_paths.append((s, d, path))
+            if chosen == (s, d):
+                self._paint_link_selected(p, path)
             p.setPen(QPen(color, 1.4, Qt.DashLine if bad else Qt.SolidLine))
             p.setBrush(Qt.NoBrush)
             p.drawPath(path)
             p.setPen(Qt.NoPen)
             p.setBrush(color)
             p.drawPolygon(QPolygonF([QPointF(x2, y2), QPointF(x2 - 6, y2 - 4), QPointF(x2 - 6, y2 + 4)]))
+
+    @staticmethod
+    def _paint_link_selected(p, path):
+        """Blue glow under a link that has been clicked (Delete removes it)."""
+        glow = QColor(LINK)
+        glow.setAlpha(90)
+        p.setPen(QPen(glow, 7, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        p.setBrush(Qt.NoBrush)
+        p.drawPath(path)
+
+    def link_at(self, pos, tol=5.0):
+        """The link line under pos, as (src, dst), or None."""
+        st = QPainterPathStroker()
+        st.setWidth(tol * 2)
+        for s, d, path in reversed(getattr(self, "link_paths", [])):
+            if st.createStroke(path).contains(pos):
+                return (s, d)
+        return None
 
     def _paint_bars(self, p, preview, selected):
         conflict_targets = {d for _, d in self.L.conflicts}
@@ -655,6 +681,8 @@ class GanttChart(QWidget):
     zoom_step = Signal(int)
     text_step = Signal(int)
     menu_requested = Signal(str, int, object, object)   # kind, id, global pos, date
+    link_menu_requested = Signal(int, int, object)     # src, dst, global pos
+    delete_link_requested = Signal(int, int)
 
     def __init__(self, project: Project):
         super().__init__()
@@ -666,10 +694,14 @@ class GanttChart(QWidget):
         self._drag = None
         self._link = None           # {"src": nid, "pos": QPointF}
         self._hover_nid = None
+        self.selected_link = None   # (src, dst) of a clicked link line
         self.setMouseTracking(True)
+        self.setFocusPolicy(Qt.ClickFocus)    # so Delete reaches a selected link
 
     def set_layout(self, layout: GanttLayout, color_by: str):
         self.gp = GanttPainter(self.project, layout, color_by)
+        if self.selected_link and self.selected_link not in set(layout.deps):
+            self.selected_link = None
         w, h = self.gp.size()
         self.setFixedSize(int(w) + 1, max(int(h) + 1, 200))
         self.update()
@@ -678,6 +710,7 @@ class GanttChart(QWidget):
         if not self.gp:
             return
         p = QPainter(self)
+        self.gp.selected_link = self.selected_link
         self.gp.paint(p, QRectF(e.rect()), header_y=self.header_y,
                       preview=self.preview, selected=self.selected)
         # link dot on the hovered bar, and the rubber band while linking
@@ -746,6 +779,16 @@ class GanttChart(QWidget):
             sec = self.project.sections[rid]
             self.project.update_section(rid, undoable=False, collapsed=not sec.collapsed)
             return
+        # a click on a link line (not on a bar) selects that link
+        link = self.gp.link_at(pos) if mode is None else None
+        if link is not None:
+            self.selected_link = link
+            self.setFocus()
+            self.update()
+            return
+        if self.selected_link is not None:
+            self.selected_link = None
+            self.update()
         if kind == "t":
             self.clicked.emit(rid, bool(e.modifiers() & (Qt.ShiftModifier | Qt.ControlModifier)))
         if mode == "link":
@@ -793,6 +836,17 @@ class GanttChart(QWidget):
         if not self.gp:
             return
         r, kind, rid, mode = self._hit(pos)
+        if mode is None:
+            link = self.gp.link_at(pos)
+            if link is not None:
+                s, d = link
+                name = lambda i: one_line(self.project.nodes[i].text)[:40]
+                self.setCursor(Qt.PointingHandCursor)
+                QToolTip.showText(e.globalPosition().toPoint(),
+                                  f"Link #{s} {name(s)} → #{d} {name(d)}<br>"
+                                  "<i>Click to select, then Delete to remove · right-click for options</i>",
+                                  self)
+                return
         hover = rid if kind == "t" and (mode or self._row_at(pos) is not None) else None
         if hover != self._hover_nid:
             self._hover_nid = hover
@@ -864,10 +918,28 @@ class GanttChart(QWidget):
             day = self.gp.L.date_at(pos.x())
             self.project.update_node(rid, start=self.project.calendar().next_workday(day))
 
+    def keyPressEvent(self, e):
+        if self.selected_link and e.key() in (Qt.Key_Delete, Qt.Key_Backspace):
+            s, d = self.selected_link
+            self.selected_link = None
+            self.delete_link_requested.emit(s, d)
+            return
+        if self.selected_link and e.key() == Qt.Key_Escape:
+            self.selected_link = None
+            self.update()
+            return
+        super().keyPressEvent(e)
+
     def contextMenuEvent(self, e):
         if not self.gp:
             return
-        r, kind, rid, _ = self._hit(QPointF(e.pos()))
+        r, kind, rid, mode = self._hit(QPointF(e.pos()))
+        link = self.gp.link_at(QPointF(e.pos())) if mode is None else None
+        if link is not None:
+            self.selected_link = link
+            self.update()
+            self.link_menu_requested.emit(link[0], link[1], e.globalPos())
+            return
         day = self.project.calendar().next_workday(self.gp.L.date_at(e.pos().x()))
         self.menu_requested.emit(kind or "", rid if rid is not None else -1, e.globalPos(), day)
 
@@ -1388,6 +1460,8 @@ class GanttPage(QWidget):
         self.chart.text_step.connect(self.text_step)
         self.chart.menu_requested.connect(self._chart_menu)
         self.chart.reorder_requested.connect(self._chart_reorder)
+        self.chart.link_menu_requested.connect(self._link_menu)
+        self.chart.delete_link_requested.connect(self.delete_link)
 
         vbar_chart = self.scroll.verticalScrollBar()
         vbar_table = self.table.verticalScrollBar()
@@ -1603,6 +1677,40 @@ class GanttPage(QWidget):
     def move_to_section(self, node_ids, sid):
         self.project.update_many({i: {"section": sid} for i in node_ids})
 
+    # ---------------------------------------------------------------- links
+    def delete_link(self, src: int, dst: int):
+        p = self.project
+        if p.delete_link(src, dst):
+            name = lambda i: one_line(p.nodes[i].text)[:40] if i in p.nodes else f"#{i}"
+            self.message.emit(f"Deleted the link “{name(src)}” → “{name(dst)}” (its arrow on the "
+                              "flowchart too). Ctrl+Z to undo.")
+        self.chart.update()
+
+    def _link_menu(self, src, dst, gpos):
+        p = self.project
+        e = next((x for x in p.edges.values() if x.src == src and x.dst == dst), None)
+        name = lambda i: one_line(p.nodes[i].text)[:40]
+        m = QMenu(self)
+        title = m.addAction(f"#{src} {name(src)}  →  #{dst} {name(dst)}")
+        title.setEnabled(False)
+        m.addSeparator()
+        m.addAction("Delete link\tDel", lambda: self.delete_link(src, dst))
+        if e is not None:
+            a1 = m.addAction("Sequential – starts after it finishes",
+                             lambda: p.set_link_kind(src, dst, "seq"))
+            a2 = m.addAction("Parallel – can run at the same time",
+                             lambda: p.set_link_kind(src, dst, "par"))
+            for a, k in ((a1, "seq"), (a2, "par")):
+                a.setCheckable(True)
+                a.setChecked(e.link == k)
+        if (src, dst) in (self.layout_.conflicts if self.layout_ else set()):
+            m.addAction("Remove overlap", lambda: self._remove_overlap([dst]))
+        m.addSeparator()
+        m.addAction("Select both tasks", lambda: self._select_rows({src, dst}))
+        m.exec(gpos)
+        self.chart.selected_link = None
+        self.chart.update()
+
     def _remove_overlap(self, ids):
         self.project.remove_overlap(ids)
         self.message.emit("Overlap removed – the task now starts after the one it follows.")
@@ -1723,6 +1831,15 @@ class GanttPage(QWidget):
                     sub.addSeparator()
                     sub.addAction(f"Overlap allowed: {-e.lag} working day(s) – remove",
                                   lambda e=e: p.remove_overlap([e.dst]))
+                sub.addSeparator()
+                sub.addAction("Delete this link", lambda e=e: self.delete_link(e.src, e.dst))
+        outgoing = [e for e in p.edges.values()
+                    if e.src in ids and e.dependency and e.dst in p.nodes and p.nodes[e.dst].is_task]
+        if outgoing:
+            links_out = m.addMenu("Links out of this task" if one else "Links out of these tasks")
+            for e in outgoing:
+                links_out.addAction(f"Delete link to #{e.dst} {one_line(p.nodes[e.dst].text)[:40]}",
+                                    lambda e=e: self.delete_link(e.src, e.dst))
         m.addSeparator()
         order = m.addMenu("Move row")
         order.addAction("Up\tAlt+↑", lambda: self.nudge_rows(-1))

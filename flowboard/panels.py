@@ -773,6 +773,7 @@ SHORTCUTS_HTML = """
 <tr><td><b>Ctrl+wheel</b></td><td>Zoom the timeline (over the table: text size)</td></tr>
 <tr><td><b>Ctrl+Shift+= / −</b></td><td>Bigger / smaller Gantt text for presenting (Ctrl+Shift+0 resets)</td></tr>
 <tr><td><b>Del</b> (in Start column)</td><td>Unschedule the task</td></tr>
+<tr><td><b>Click a link line, then Del</b></td><td>Delete that link (and its arrow on the flowchart); right-click a link for more</td></tr>
 <tr><td><b>Due column</b></td><td>Date to finish by — late tasks turn red with the overrun hatched; Del clears</td></tr>
 <tr><td><b>Right-click a bar</b></td><td>Due by this day / Schedule to finish on the due date</td></tr>
 </table>

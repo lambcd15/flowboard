@@ -635,3 +635,43 @@ def test_highlight_loop_marks_both(app):
     assert scene.highlight_role("n", c.id) == "down"           # loop arrow ignored by default
     scene.highlight_connections(b.id, loops=True)
     assert scene.highlight_role("n", c.id) == "both"           # ...unless asked: up and downstream
+
+
+# ------------------------------------------------------- deleting Gantt links
+def test_click_a_gantt_link_and_delete_it(window, app):
+    p, page = window.project, window.gantt
+    window.tabs.setCurrentIndex(1)
+    page.refresh()
+    chart = page.chart
+    chart.grab()                                              # paint once to record the link lines
+    src = next(n.id for n in p.nodes.values() if n.text == "Research lights")
+    dst = next(n.id for n in p.nodes.values() if n.text == "Order lights")
+    path = next(path for s, d, path in chart.gp.link_paths if (s, d) == (src, dst))
+    # find a point on the line that isn't on top of a bar
+    spot = None
+    for k in range(1, 20):
+        q = path.pointAtPercent(k / 20)
+        if chart._hit(q)[3] is None and chart.gp.link_at(q) == (src, dst):
+            spot = q.toPoint()
+            break
+    assert spot is not None
+    QTest.mouseClick(chart, Qt.LeftButton, Qt.NoModifier, spot)
+    assert chart.selected_link == (src, dst)
+    QTest.keyClick(chart, Qt.Key_Delete)
+    assert not any(e.src == src and e.dst == dst for e in p.edges.values())
+    assert (src, dst) not in p.dependencies()
+    p.undo()
+    assert any(e.src == src and e.dst == dst for e in p.edges.values())
+
+
+def test_delete_link_that_runs_through_a_note(app):
+    from flowboard.model import Project
+    p = Project()
+    a, b = p.add_node(text="a"), p.add_node(text="b")
+    note = p.add_node("note", text="decision")
+    p.add_edge(a.id, note.id)
+    p.add_edge(note.id, b.id)
+    assert (a.id, b.id) in p.dependencies()
+    assert p.delete_link(a.id, b.id) == 1
+    assert (a.id, b.id) not in p.dependencies()
+    assert any(e.src == a.id and e.dst == note.id for e in p.edges.values())   # a → note kept
