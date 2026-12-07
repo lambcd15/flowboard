@@ -36,6 +36,14 @@ On Windows, run `powershell -ExecutionPolicy Bypass -File tools\make_shortcut.ps
 
 The icon files (SVG source, PNGs, `flowboard.ico` for Windows and `flowboard.icns` for macOS) are in `flowboard/resources/`.
 
+**Several boards at once.** Every board has its own window:
+
+* **File → New window** (**Ctrl+Shift+N**) opens a window with an empty board.
+* **File → Open in new window…** (**Ctrl+Shift+O**) opens a saved board alongside the one you're in.
+* The **Window** menu lists every open board and switches between them. **Ctrl+W** closes the current window.
+* If you open a board that's already open in another window, Flowboard switches to that window rather than opening it twice.
+* **Ctrl+Q** closes every window (each asks about unsaved work) and remembers which boards were open, so they all come back next time you start Flowboard. Closing the last window by itself reopens just that board.
+
 **File → Open recent** lists your last 12 boards, newest first. **Ctrl+Shift+1…9** opens the top nine directly. Boards that have been moved or deleted show as *(missing)*, and *Remove missing boards* tidies them away.
 
 ## Daily use

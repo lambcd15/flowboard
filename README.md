@@ -29,6 +29,7 @@ Clients understand a picture faster than a spreadsheet, and you need dates and p
 
 - **One source of truth.** Every box on the flowchart can be a task on the Gantt chart, and every arrow is a dependency. Edit either one and both stay in step.
 - **Offline and private.** A board is one `.flow` file on your own computer, a plain SQLite database. There are no accounts, no cloud and no subscriptions.
+- **Several boards at once.** Each board opens in its own window, and the Window menu switches between them. When you quit, every open board is remembered and reopens next time.
 - **Keyboard-fast.** **B** adds a box and you start typing straight away. **Shift+B** adds the next step, already linked. Click the **+** on any side of a box to grow the flow in that direction.
 - **Presentation-ready.** You can export a PDF at any page size from A4 to A0, export SVG, or print. The Gantt text scales in 5% steps up to 300% for a meeting-room screen.
 
@@ -110,6 +111,7 @@ Flowboard needs **Python 3.10+**. Its only dependency is **PySide6**, which is f
 | Move Gantt rows | drag, or **Alt+↑ / Alt+↓** |
 | Bigger / smaller Gantt text | **Ctrl+Shift+= / −** |
 | Export PDF or SVG / Print | **Ctrl+E** / **Ctrl+P** |
+| Another board in its own window | **Ctrl+Shift+N** (new) / **Ctrl+Shift+O** (open) |
 | Every shortcut | **F1** |
 
 Single-letter shortcuts only work while the board has focus, so typing in a box never triggers them.

@@ -554,3 +554,46 @@ def test_gantt_export_has_full_width_table_columns(window, tmp_path):
     assert "…" not in text
     pdf = tmp_path / "g.pdf"
     assert export.export_pdf(str(pdf), opts, p, window.scene) == 1
+
+
+# ---------------------------------------------------------- multiple windows
+def test_multiple_windows(app, tmp_path):
+    from flowboard import main_window as mw
+    from flowboard.model import Project
+    paths = []
+    for name in ("alpha", "beta"):
+        p = Project()
+        p.add_node(text=name)
+        path = str(tmp_path / f"{name}.flow")
+        p.save(path)
+        paths.append(path)
+    first = mw.open_window(paths[0])
+    second = first.open_in_new_window(paths[1])
+    assert second is not first and len({id(w) for w in mw.WINDOWS}) >= 2
+    assert {n.text for n in second.project.nodes.values()} == {"beta"}
+    assert {n.text for n in first.project.nodes.values()} == {"alpha"}   # boards stay separate
+    # opening a board that's already open just switches to its window
+    assert first.open_in_new_window(paths[1]) is second
+    assert first.open_here(paths[1]) is second
+    # the Window menu lists both
+    first._fill_window_menu()
+    names = [a.text() for a in first.window_menu.actions()]
+    assert any("alpha.flow" in t for t in names) and any("beta.flow" in t for t in names)
+    # quitting remembers both boards, and start-up brings them back
+    for w in list(mw.WINDOWS):
+        if w not in (first, second):
+            w.project._dirty = False
+    assert mw.quit_all()
+    assert not mw.WINDOWS
+    saved = QSettingsList()
+    assert set(map(os.path.abspath, saved)) >= {os.path.abspath(p) for p in paths}
+    again = mw.start_windows()
+    assert {os.path.basename(w.project.path) for w in again} >= {"alpha.flow", "beta.flow"}
+    for w in again:
+        w.close()
+
+
+def QSettingsList():
+    from PySide6.QtCore import QSettings
+    v = QSettings("Flowboard", "Flowboard").value("session_files", [])
+    return [v] if isinstance(v, str) else list(v or [])

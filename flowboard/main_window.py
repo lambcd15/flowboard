@@ -4,7 +4,7 @@ from __future__ import annotations
 import csv
 import os
 
-from PySide6.QtCore import QSettings, Qt, QTimer
+from PySide6.QtCore import QPoint, QSettings, Qt, QTimer
 from PySide6.QtGui import QAction, QCursor, QKeySequence
 from PySide6.QtPrintSupport import QPrintDialog, QPrinter
 from PySide6.QtWidgets import (QDockWidget, QFileDialog, QLabel, QMainWindow, QMenu,
@@ -20,10 +20,75 @@ from .panels import (PeopleDialog, PropertiesPanel, SettingsDialog, ShortcutsDia
 APP = "Flowboard"
 FILE_FILTER = "Flowboard boards (*.flow)"
 
+# Every open board has its own window.  This list is how windows find each
+# other (Window menu, "already open" checks, remembering them at quit).
+WINDOWS: list["MainWindow"] = []
+_quitting = False
+
+
+def _same_file(a, b) -> bool:
+    return bool(a and b) and os.path.normcase(os.path.abspath(a)) == os.path.normcase(os.path.abspath(b))
+
+
+def window_for(path):
+    """The window that already has this board open, if any."""
+    return next((w for w in WINDOWS if _same_file(w.project.path, path)), None)
+
+
+def open_window(path=None, near=None) -> "MainWindow":
+    """Open a board (or an empty one) in a new window, offset from `near`."""
+    w = MainWindow(path, restore_last=False)
+    if near is not None:
+        w.resize(near.size())
+        w.move(near.pos() + QPoint(32, 32))
+    w.show()
+    w.raise_()
+    w.activateWindow()
+    return w
+
+
+def start_windows(path=None) -> list:
+    """At start-up: the board given on the command line, otherwise every
+    board that was open when Flowboard was last quit."""
+    qs = QSettings(APP, APP)
+    if path:
+        paths = [path]
+    else:
+        saved = qs.value("session_files", []) or []
+        if isinstance(saved, str):
+            saved = [saved]
+        paths = [p for p in saved if p and os.path.exists(p)]
+        last = qs.value("last_file")
+        if not paths and last and os.path.exists(last):
+            paths = [last]
+    windows, prev = [], None
+    for p in paths or [None]:
+        prev = open_window(p, near=prev)
+        windows.append(prev)
+    return windows
+
+
+def quit_all() -> bool:
+    """File → Quit: close every window (each asks about unsaved work) and
+    remember which boards were open, so they come back next time."""
+    global _quitting
+    paths = [w.project.path for w in WINDOWS if w.project.path]
+    _quitting = True
+    try:
+        for w in list(WINDOWS):
+            if not w.close():
+                return False          # someone pressed Cancel: stop quitting
+    finally:
+        _quitting = False
+    QSettings(APP, APP).setValue("session_files", paths)
+    return True
+
 
 class MainWindow(QMainWindow):
-    def __init__(self, path: str | None = None):
+    def __init__(self, path: str | None = None, restore_last: bool = True):
         super().__init__()
+        self.setAttribute(Qt.WA_DeleteOnClose)
+        WINDOWS.append(self)
         self.qsettings = QSettings(APP, APP)
         self.project = Project()
         self.scene = FlowScene(self.project)
@@ -95,7 +160,8 @@ class MainWindow(QMainWindow):
         else:
             self.resize(1400, 860)
 
-        path = path or self.qsettings.value("last_file")
+        if not path and restore_last:
+            path = self.qsettings.value("last_file")
         if path and os.path.exists(path):
             self._open_path(path)
         self._update_title()
@@ -129,7 +195,10 @@ class MainWindow(QMainWindow):
 
         f = mb.addMenu("&File")
         self._act(f, "&New board", "Ctrl+N", self.new_board)
+        self._act(f, "New &window", "Ctrl+Shift+N", lambda: open_window(near=self),
+                  tip="Another window with an empty board – work on several boards at once")
         self._act(f, "&Open…", "Ctrl+O", self.open_board)
+        self._act(f, "Open in new w&indow…", "Ctrl+Shift+O", self.open_in_new_window)
         self.recent_menu = f.addMenu("Open &recent")
         self.recent_menu.aboutToShow.connect(self._fill_recent)
         self._fill_recent()
@@ -140,7 +209,8 @@ class MainWindow(QMainWindow):
         self._act(f, "&Print…", "Ctrl+P", self.print_)
         self._act(f, "Export tasks to &CSV (Excel)…", None, self.export_csv)
         f.addSeparator()
-        self._act(f, "&Quit", "Ctrl+Q", self.close)
+        self._act(f, "&Close window", "Ctrl+W", self.close)
+        self._act(f, "&Quit", "Ctrl+Q", quit_all)
 
         e = mb.addMenu("&Edit")
         self.a_undo = self._act(e, "&Undo", "Ctrl+Z", self.project.undo)
@@ -238,6 +308,10 @@ class MainWindow(QMainWindow):
         self._act(v, "&Flowchart page", "Ctrl+1", lambda: self.tabs.setCurrentIndex(0))
         self._act(v, "G&antt page", "Ctrl+2", lambda: self.tabs.setCurrentIndex(1))
         self._act(v, "Show properties &panel", "Ctrl+I", lambda: self.dock.show())
+
+        self.window_menu = mb.addMenu("&Window")
+        self.window_menu.aboutToShow.connect(self._fill_window_menu)
+        self._fill_window_menu()
 
         h = mb.addMenu("&Help")
         self._act(h, "&Keyboard shortcuts", "F1", lambda: ShortcutsDialog(self).exec())
@@ -398,12 +472,58 @@ class MainWindow(QMainWindow):
             self.view.centerOn(0, 0)
 
     def open_board(self):
-        if not self._confirm_discard():
-            return
         path, _ = QFileDialog.getOpenFileName(self, "Open board", self._folder(), FILE_FILTER)
         if path:
+            self.open_here(path)
+
+    def open_here(self, path):
+        """Open a board in this window – or just switch to it if another
+        window already has it open."""
+        other = window_for(path)
+        if other is not None and other is not self:
+            other.bring_to_front()
+            return other
+        if self._confirm_discard():
             self._open_path(path)
             self.view.zoom_fit()
+        return self
+
+    def open_in_new_window(self, path=None):
+        if not path:
+            path, _ = QFileDialog.getOpenFileName(self, "Open board in new window", self._folder(),
+                                                  FILE_FILTER)
+            if not path:
+                return None
+        other = window_for(path)
+        if other is not None:
+            other.bring_to_front()
+            return other
+        w = open_window(path, near=self)
+        w.view.zoom_fit()
+        return w
+
+    def bring_to_front(self):
+        if self.isMinimized():
+            self.showNormal()
+        self.raise_()
+        self.activateWindow()
+
+    def _fill_window_menu(self):
+        m = self.window_menu
+        m.clear()
+        m.addAction("New window\tCtrl+Shift+N", lambda: open_window(near=self))
+        m.addAction("Close window\tCtrl+W", self.close)
+        m.addSeparator()
+        for k, w in enumerate(WINDOWS):
+            try:
+                name = os.path.basename(w.project.path) if w.project.path else "Unsaved board"
+                star = " *" if w.project.dirty else ""
+                a = m.addAction(f"&{k + 1}  {name}{star} — {w.project.settings.title}",
+                                w.bring_to_front)
+            except RuntimeError:       # a window that is closing
+                continue
+            a.setCheckable(True)
+            a.setChecked(w is self)
 
     def _open_path(self, path):
         try:
@@ -504,9 +624,7 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, APP, f"{path}\n\nisn't there any more (moved or deleted).")
             self._prune_recent()
             return
-        if self._confirm_discard():
-            self._open_path(path)
-            self.view.zoom_fit()
+        self.open_here(path)
 
     def _folder(self) -> str:
         if self.project.path:
@@ -575,4 +693,9 @@ class MainWindow(QMainWindow):
         self.qsettings.setValue("geometry", self.saveGeometry())
         if self.project.path:
             self.qsettings.setValue("folder", os.path.dirname(self.project.path))
+        if self in WINDOWS:
+            WINDOWS.remove(self)
+        if not WINDOWS and not _quitting:
+            # closed the last window: next start reopens just this board
+            self.qsettings.setValue("session_files", [self.project.path] if self.project.path else [])
         e.accept()

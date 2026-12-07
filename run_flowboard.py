@@ -5,7 +5,7 @@ import sys
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QApplication
 
-from flowboard.main_window import MainWindow
+from flowboard.main_window import start_windows
 
 RESOURCES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "flowboard", "resources")
 
@@ -34,8 +34,7 @@ def main():
     app.setOrganizationName("Flowboard")
     app.setStyle("Fusion")
     app.setWindowIcon(app_icon())
-    win = MainWindow(sys.argv[1] if len(sys.argv) > 1 else None)
-    win.show()
+    windows = start_windows(sys.argv[1] if len(sys.argv) > 1 else None)   # noqa: F841 (keep them alive)
     sys.exit(app.exec())
 
 

@@ -756,6 +756,8 @@ SHORTCUTS_HTML = """
 <h3>File</h3>
 <table cellspacing=4>
 <tr><td><b>Ctrl+N / Ctrl+O / Ctrl+S</b></td><td>New / Open / Save</td></tr>
+<tr><td><b>Ctrl+Shift+N / Ctrl+Shift+O</b></td><td>New window / Open a board in a new window</td></tr>
+<tr><td><b>Ctrl+W</b></td><td>Close this window (Ctrl+Q quits and remembers every open board)</td></tr>
 <tr><td><b>Ctrl+E</b></td><td>Export PDF or SVG</td></tr>
 <tr><td><b>Ctrl+P</b></td><td>Print</td></tr>
 <tr><td><b>Ctrl+Z / Ctrl+Y</b></td><td>Undo / Redo</td></tr>
