@@ -597,3 +597,41 @@ def QSettingsList():
     from PySide6.QtCore import QSettings
     v = QSettings("Flowboard", "Flowboard").value("session_files", [])
     return [v] if isinstance(v, str) else list(v or [])
+
+
+# ------------------------------------------------------ connection highlight
+def test_highlight_connections_up_and_down(app):
+    p, scene, view = _board(app)
+    a, b, c, d, x = (p.add_node("box", i * 250, 0, "S", text=t) for i, t in enumerate("abcdx"))
+    ab, bc, cd = p.add_edge(a.id, b.id), p.add_edge(b.id, c.id), p.add_edge(c.id, d.id)
+    scene.highlight_connections(b.id)
+    role = lambda n: scene.highlight_role("n", n.id)
+    assert role(b) == "origin" and role(a) == "up" and role(c) == "down" and role(d) == "down"
+    assert role(x) is None                                     # unrelated box is faded
+    assert scene.highlight_role("e", ab.id) == "up" and scene.highlight_role("e", cd.id) == "down"
+    assert view.hl_legend.isVisibleTo(view)
+    scene.highlight_connections(b.id, direct=True)             # one arrow away only
+    assert role(c) == "down" and role(d) is None
+    scene.highlight_connections(b.id, up=False)                # downstream only
+    assert role(a) is None and role(d) == "down"
+    view.grab()                                                # paints halos and faded items
+    scene.select_ids(*scene.highlighted_ids())
+    assert set(scene.selected_node_ids()) == {b.id, c.id, d.id}
+    view.setFocus()
+    QTest.keyClick(view.viewport(), Qt.Key_Escape)
+    assert scene.highlight is None and not view.hl_legend.isVisibleTo(view)
+
+
+def test_highlight_loop_marks_both(app):
+    p, scene, view = _board(app)
+    a, b = p.add_node("box", 0, 0, "S"), p.add_node("box", 300, 0, "S")
+    c = p.add_node("box", 600, 0, "S")
+    p.add_edge(a.id, b.id)
+    p.add_edge(b.id, c.id)
+    p.add_edge(c.id, b.id, dependency=False)                   # a feedback loop
+    scene.highlight_connections(a.id)
+    assert scene.highlight_role("n", b.id) == "down"
+    scene.highlight_connections(b.id)
+    assert scene.highlight_role("n", c.id) == "down"           # loop arrow ignored by default
+    scene.highlight_connections(b.id, loops=True)
+    assert scene.highlight_role("n", c.id) == "both"           # ...unless asked: up and downstream

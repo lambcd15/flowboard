@@ -32,6 +32,11 @@ SELECT = QColor("#2563EB")
 TEXT_DARK = QColor("#1F2937")
 MUTED = QColor("#6B7280")
 LATE = QColor("#DC2626")
+# "Highlight connections" colours
+HL_UP = QColor("#EA580C")       # upstream: what leads to the box
+HL_DOWN = QColor("#16A34A")     # downstream: what the box leads to
+HL_ORIGIN = QColor("#7C3AED")   # the box you started from
+HL_DIM = 0.22                   # how faint everything else gets
 OVERLAP_C = QColor("#7C3AED")
 GRID = 10            # snap grid
 DOT_SPACING = 20     # background dots
@@ -160,6 +165,23 @@ class NodeItem(QGraphicsItem):
         fill = QColor(n.color)
         r = self.rect()
         p.setRenderHint(QPainter.Antialiasing)
+
+        # connection highlight: coloured halo, or faded if not part of it
+        role = self.flow.highlight_role("n", self.node_id)
+        if self.flow.highlight and role is None:
+            p.setOpacity(HL_DIM)
+        rings = {"origin": [HL_ORIGIN], "up": [HL_UP], "down": [HL_DOWN],
+                 "both": [HL_UP, HL_DOWN]}.get(role, [])
+        for k, col in enumerate(rings):
+            grow = 5 + 5 * (len(rings) - 1 - k)
+            halo = QColor(col)
+            halo.setAlpha(55)
+            p.setPen(Qt.NoPen)
+            p.setBrush(halo)
+            p.drawRoundedRect(r.adjusted(-grow - 4, -grow - 4, grow + 4, grow + 4), 12, 12)
+            p.setPen(QPen(col, 3.5))
+            p.setBrush(Qt.NoBrush)
+            p.drawRoundedRect(r.adjusted(-grow, -grow, grow, grow), 8, 8)
 
         if n.kind == "note":
             fold = 16
@@ -500,7 +522,11 @@ class EdgeItem(QGraphicsItem):
         if e is None:
             return
         selected = self.isSelected() and not self.flow.exporting
-        color = SELECT if selected else QColor(e.color)
+        role = self.flow.highlight_role("e", self.edge_id)
+        if self.flow.highlight and role is None:
+            p.setOpacity(HL_DIM)
+        hl = {"up": HL_UP, "down": HL_DOWN, "both": HL_DOWN}.get(role)
+        color = SELECT if selected else hl if hl is not None else QColor(e.color)
         p.setRenderHint(QPainter.Antialiasing)
         p.save()
         if self.gaps and not selected:
@@ -512,8 +538,8 @@ class EdgeItem(QGraphicsItem):
             for g in self.gaps:
                 holes.addRect(g)
             p.setClipPath(clip.subtracted(holes))
-        pen = QPen(color, 2.6 if selected else 2.0, Qt.SolidLine if e.dependency else Qt.DashLine,
-                   Qt.FlatCap, Qt.RoundJoin)
+        pen = QPen(color, 2.6 if selected else 3.2 if hl is not None else 2.0,
+                   Qt.SolidLine if e.dependency else Qt.DashLine, Qt.FlatCap, Qt.RoundJoin)
         p.setPen(pen)
         p.setBrush(Qt.NoBrush)
         p.drawPath(self._path)
@@ -708,6 +734,7 @@ class FlowScene(QGraphicsScene):
         self.exporting = False
         self.connect_mode = False
         self.sel_order: list[tuple[str, int]] = []
+        self.highlight: dict | None = None     # see highlight_connections()
         self._syncing = False
         self._editor: InlineEditor | None = None
         self._connect_src: NodeItem | None = None
@@ -735,6 +762,82 @@ class FlowScene(QGraphicsScene):
         self.rebuild()
 
     # ---------------------------------------------------- mirror the model
+    # ------------------------------------------------ connection highlight
+    highlight_changed = Signal()
+
+    def highlight_connections(self, nid: int, up=True, down=True, direct=False, loops=False):
+        """Colour what a box is connected to: downstream (what it leads to)
+        green, upstream (what leads to it) orange.  direct=True stops at the
+        boxes one arrow away; otherwise follows the arrows all the way.
+
+        Only flow arrows are followed: "drawing only" arrows (feedback loops,
+        notes) would otherwise make everything both up- and downstream.
+        loops=True follows those too."""
+        p = self.project
+        if nid not in p.nodes:
+            return
+        out: dict = {}
+        inn: dict = {}
+        for e in p.edges.values():
+            if not (e.dependency or loops):
+                continue
+            out.setdefault(e.src, []).append((e.dst, e.id))
+            inn.setdefault(e.dst, []).append((e.src, e.id))
+
+        def walk(adj):
+            nodes, edges = set(), set()
+            frontier = [nid]
+            while frontier:
+                nxt = []
+                for n in frontier:
+                    for m, eid in adj.get(n, []):
+                        edges.add(eid)
+                        if m != nid and m not in nodes:
+                            nodes.add(m)
+                            nxt.append(m)
+                frontier = [] if direct else nxt
+            return nodes, edges
+
+        dn, de = walk(out) if down else (set(), set())
+        un, ue = walk(inn) if up else (set(), set())
+        self.highlight = {"origin": nid, "down": dn, "up": un, "down_e": de, "up_e": ue,
+                          "direct": direct, "loops": loops}
+        self._refresh_highlight()
+        bits = []
+        if up:
+            bits.append(f"upstream {len(un)} (orange)")
+        if down:
+            bits.append(f"downstream {len(dn)} (green)")
+        self.message.emit(("Connected – " + ", ".join(bits) +
+                           (" · direct links only" if direct else "") + ".  Esc clears."))
+
+    def clear_highlight(self):
+        if self.highlight is not None:
+            self.highlight = None
+            self._refresh_highlight()
+
+    def highlight_role(self, kind: str, i: int):
+        h = self.highlight
+        if not h:
+            return None
+        if kind == "n":
+            if i == h["origin"]:
+                return "origin"
+            up, dn = i in h["up"], i in h["down"]
+        else:
+            up, dn = i in h["up_e"], i in h["down_e"]
+        return "both" if up and dn else "up" if up else "down" if dn else None
+
+    def highlighted_ids(self):
+        h = self.highlight or {}
+        nodes = ({h["origin"]} | h["up"] | h["down"]) if h else set()
+        return nodes, (h.get("up_e", set()) | h.get("down_e", set()))
+
+    def _refresh_highlight(self):
+        for it in self.all_items():
+            it.update()
+        self.highlight_changed.emit()
+
     def rebuild(self):
         keep = {k for k in self.sel_order}
         self._editor = None
@@ -743,6 +846,9 @@ class FlowScene(QGraphicsScene):
         self.clear()
         self.node_items.clear()
         self.edge_items.clear()
+        if self.highlight and self.highlight["origin"] not in self.project.nodes:
+            self.highlight = None
+            self.highlight_changed.emit()
         for nid in sorted(self.project.nodes, key=lambda i: self.project.nodes[i].z):
             self._node_added(nid)   # skips Gantt-only tasks
         for eid in self.project.edges:
@@ -819,6 +925,12 @@ class FlowScene(QGraphicsScene):
             self.schedule_reroute()
 
     def _node_removed(self, nid):
+        if self.highlight:
+            if nid == self.highlight["origin"]:
+                self.clear_highlight()
+            else:
+                self.highlight["up"].discard(nid)
+                self.highlight["down"].discard(nid)
         item = self.node_items.pop(nid, None)
         if item:
             if self._editor and self._editor.target is item:
@@ -1288,6 +1400,21 @@ class FlowScene(QGraphicsScene):
                          for i in self.selected_node_ids()}, coalesce="nudge")
 
 
+def _dot(*colors):
+    """Small menu icon: one or two coloured dots."""
+    from PySide6.QtGui import QIcon, QPixmap
+    pm = QPixmap(28, 14)
+    pm.fill(Qt.transparent)
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.Antialiasing)
+    for k, c in enumerate(colors):
+        p.setPen(Qt.NoPen)
+        p.setBrush(c)
+        p.drawEllipse(QRectF(1 + k * 13, 1, 12, 12))
+    p.end()
+    return QIcon(pm)
+
+
 def _swatch(color: str):
     from .panels import swatch_icon
     return swatch_icon(color)
@@ -1424,6 +1551,12 @@ class FlowView(QGraphicsView):
         self.filter_bar = FilterBar(self)
         self.filter_bar.move(8, 8)
         scene.project.changed.connect(self.filter_bar.refresh_colors)
+        # key for the connection highlight, bottom-left of the board
+        self.hl_legend = QLabel(self)
+        self.hl_legend.setStyleSheet("background: rgba(255,255,255,235); border: 1px solid #CBD5E1;"
+                                     " border-radius: 6px; padding: 4px 8px; color: #374151;")
+        self.hl_legend.hide()
+        scene.highlight_changed.connect(self._update_legend)
 
     # -------------------------------------------------------------- zoom
     def zoom(self) -> float:
@@ -1624,6 +1757,24 @@ class FlowView(QGraphicsView):
         if hit is not None and isinstance(hit, NodeItem):
             similar.addSeparator()
             similar.addAction("Everything linked to this box", lambda: S.select_linked(hit.node_id))
+        if hit is not None and isinstance(hit, NodeItem):
+            hl = m.addMenu("Highlight connections")
+            nid = hit.node_id
+            hl.addAction(_dot(HL_UP, HL_DOWN), "Both ways – upstream orange, downstream green",
+                         lambda: S.highlight_connections(nid))
+            hl.addAction(_dot(HL_DOWN), "Downstream – what this leads to",
+                         lambda: S.highlight_connections(nid, up=False))
+            hl.addAction(_dot(HL_UP), "Upstream – what leads to this",
+                         lambda: S.highlight_connections(nid, down=False))
+            hl.addSeparator()
+            hl.addAction(_dot(HL_UP, HL_DOWN), "Direct links only (one arrow away)",
+                         lambda: S.highlight_connections(nid, direct=True))
+            hl.addAction(_dot(HL_UP, HL_DOWN), "Both ways, following loop / drawing-only arrows too",
+                         lambda: S.highlight_connections(nid, loops=True))
+        if S.highlight:
+            m.addAction("Select the highlighted items", lambda: S.select_ids(*S.highlighted_ids()))
+            m.addAction("Clear highlight\tEsc", S.clear_highlight)
+        m.addSeparator()
         m.addAction("Invert selection", S.invert_selection)
         if sel:
             m.addSeparator()
@@ -1716,6 +1867,8 @@ class FlowView(QGraphicsView):
         if k == Qt.Key_Escape:
             if self.flow.connect_mode:
                 self.flow.set_connect_mode(False)
+            elif self.flow.highlight:
+                self.flow.clear_highlight()
             else:
                 self.flow.clearSelection()
             return
@@ -1727,6 +1880,31 @@ class FlowView(QGraphicsView):
             self.update_cursor()
             return
         super().keyReleaseEvent(e)
+
+    def _update_legend(self):
+        h = self.flow.highlight
+        if not h:
+            self.hl_legend.hide()
+            return
+        parts = [f"<span style='color:{HL_ORIGIN.name()}'>●</span> selected box"]
+        if h["up"] or h["up_e"]:
+            parts.append(f"<span style='color:{HL_UP.name()}'>●</span> upstream ({len(h['up'])})")
+        if h["down"] or h["down_e"]:
+            parts.append(f"<span style='color:{HL_DOWN.name()}'>●</span> downstream ({len(h['down'])})")
+        if h["direct"]:
+            parts.append("direct links only")
+        self.hl_legend.setText("&nbsp;&nbsp;".join(parts) + "&nbsp;&nbsp;<i>Esc clears</i>")
+        self.hl_legend.adjustSize()
+        self._place_legend()
+        self.hl_legend.show()
+        self.hl_legend.raise_()
+
+    def _place_legend(self):
+        self.hl_legend.move(8, self.viewport().height() - self.hl_legend.height() - 8)
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        self._place_legend()
 
     def insert_point(self) -> QPointF:
         """Where a new box goes: under the mouse if it's over the board,

@@ -45,6 +45,7 @@ Clients understand a picture faster than a spreadsheet, and you need dates and p
 - Arrows that **route around boxes**. You can also **drag them by hand like PCB traces**: slide a straight run, move a bend, double-click to add one
 - **Line gaps** where arrows cross, and a clear break where an arrow passes a box it doesn't connect to
 - **+ on every side** of a box: links to the box next to it on that side, or makes a new same-size linked box there
+- **Highlight connections:** right-click a box to see what leads to it (orange) and what it leads to (green), with everything else faded
 - **Shift-select**, filtered drag-selection (boxes, notes or arrows, by colour), and right-click *narrow / select similar*
 - Each box can show start and end dates, the due date and people, or hide them
 

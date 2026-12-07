@@ -738,6 +738,7 @@ SHORTCUTS_HTML = """
 <tr><td><b>Shift+click</b></td><td>Add to / remove from the selection</td></tr>
 <tr><td><b>Drag on empty board</b></td><td>Selection box (Shift+drag adds, Alt+drag removes) – the filter bar sets what it picks up</td></tr>
 <tr><td><b>Right-click</b></td><td>Narrow the selection, or select all similar</td></tr>
+<tr><td><b>Right-click a box → Highlight connections</b></td><td>Upstream in orange, downstream in green, everything else faded (Esc clears)</td></tr>
 <tr><td><b>Ctrl+Shift+I</b></td><td>Invert selection</td></tr>
 </table>
 <h3>View</h3>

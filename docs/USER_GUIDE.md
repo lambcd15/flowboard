@@ -89,6 +89,17 @@ Single-letter shortcuts only work while the board has focus. That means typing i
   * **Invert selection.**
 * **Gantt:** Shift+click or Ctrl+click bars to select several. In the table, Shift+click selects a range and Ctrl+click toggles a row.
 
+### Highlighting connections
+
+Right-click a box → **Highlight connections** to see how it fits into the flow:
+
+* **Both ways:** what leads to the box (**upstream**) is outlined in **orange**, and what it leads to (**downstream**) in **green**. The box itself gets a purple outline, and everything else fades back.
+* **Downstream only** or **Upstream only.**
+* **Direct links only:** just the boxes one arrow away.
+* **Following loop arrows too:** by default the highlight follows flow arrows only. "Drawing only" arrows, such as feedback loops, are skipped, because they would otherwise make everything both upstream and downstream. This option includes them, and a box that is both is outlined in both colours.
+
+A key in the bottom-left shows how many boxes are in each direction. While a highlight is on, right-click → **Select the highlighted items** turns it into a selection, so you can colour or move them all at once. **Esc** (or right-click → *Clear highlight*) clears it. Exports and prints show the highlight if one is on.
+
 ### Arrows
 
 * **Hand-routing (like a PCB trace):** drag any straight run of an arrow to slide it sideways. Horizontal runs move up and down, vertical runs move left and right, and the runs either side stretch to stay connected. Drag a bend (●) to move it anywhere. **Double-click** an arrow to add a bend, and double-click a bend to remove it. Positions snap to the grid when snap is on (**G**).
