@@ -533,3 +533,24 @@ def test_zoom_buttons_step_five_percent(window, app):
     page.text_step(-1)
     assert window.project.settings.gantt_text_scale == 0.95
     page.set_text_size(1.0)
+
+
+def test_gantt_export_has_full_width_table_columns(window, tmp_path):
+    from flowboard import export
+    p = window.project
+    long_name = "Design mounts that can be adjusted for the full range of mandrels used on site"
+    nid = next(n.id for n in p.nodes.values() if n.text.startswith("Design mounts"))
+    p.update_node(nid, text=long_name)
+    sam = next(pp for pp in p.people.values() if pp.name.startswith("Sam"))
+    p.update_person(sam.id, name="Samantha Example-Engineer (mechanical design)")
+    opts = export.ExportOptions(what="gantt")
+    svg = tmp_path / "g.svg"
+    export.export_svg(str(svg), opts, p, window.scene)
+    text = svg.read_text(encoding="utf-8")
+    assert long_name in text                                   # not cut short with "…"
+    assert "Samantha Example-Engineer (mechanical design)" in text
+    for title in ("ID", "Task", "People", "Start", "Days", "End", "Done", "Depends on"):
+        assert f">{title}<" in text
+    assert "…" not in text
+    pdf = tmp_path / "g.pdf"
+    assert export.export_pdf(str(pdf), opts, p, window.scene) == 1

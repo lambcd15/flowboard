@@ -166,7 +166,7 @@ The **ID** column is each task's permanent number.
 * The size is saved with the board, and PDF/SVG exports of the Gantt use it too.
 * When the text gets bigger than a day is wide, the date header switches to weekly labels on its own. Zoom in (**Ctrl+wheel**) to get day numbers back.
 
-**Timeline range.** *Timeline from … to …* sets any date range: months, years, whatever the job needs. Exports use the same range, which makes it handy for printing one period. *Fit to tasks* goes back to automatic. If tasks fall outside a fixed range, the toolbar says how many. **Zoom** runs from *Days (wide)* to *Years*, and **Ctrl+wheel** zooms smoothly.
+**Timeline range.** *Timeline from … to …* sets any date range: months, years, whatever the job needs. Exports use the same range, which makes it handy for printing one period. Gantt exports (PDF, SVG and print) include the full task table: ID, Task, People, Start, Days, End, Due, Done and Depends on. Each column is as wide as its longest entry, so nothing is cut off, and columns that are empty for every task are left out. *Fit to tasks* goes back to automatic. If tasks fall outside a fixed range, the toolbar says how many. **Zoom** runs from *Days (wide)* to *Years*, and **Ctrl+wheel** zooms smoothly.
 
 **Scheduling.**
 

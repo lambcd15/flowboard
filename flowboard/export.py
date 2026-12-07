@@ -72,7 +72,7 @@ def gantt_source(project) -> Source:
     s = project.settings
     gantt.set_text_scale(s.gantt_text_scale)
     layout = build_layout(project, s.gantt_day_width, pad_after=12)
-    gp = GanttPainter(project, layout, s.gantt_color_by, names_w=gantt.NAMES_W)
+    gp = GanttPainter(project, layout, s.gantt_color_by, table=True)   # full, unclipped columns
     w, h = gp.size()
 
     def draw(p, target, source):

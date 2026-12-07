@@ -190,10 +190,57 @@ def build_layout(project: Project, day_w: float, today: date | None = None,
 
 # ============================================================================
 class GanttPainter:
-    """Draws the timeline (and, for exports, a task-name column)."""
+    """Draws the timeline and, for exports, the task table beside it.
 
-    def __init__(self, project: Project, layout: GanttLayout, color_by="box", names_w=0.0):
+    table=True (used by PDF/SVG/print) draws the same columns as the Gantt
+    table on screen - ID, Task, People, Start, Days, End, Due, Done, Depends
+    on - each made wide enough for its longest entry, so nothing is cut
+    off.  Columns that are empty for every row are left out."""
+
+    def __init__(self, project: Project, layout: GanttLayout, color_by="box", names_w=0.0,
+                 table=False):
         self.project, self.L, self.color_by, self.names_w = project, layout, color_by, names_w
+        self.cols: list[dict] = []
+        if table:
+            self._build_table()
+            self.names_w = sum(c["w"] for c in self.cols)
+
+    # ------------------------------------------------------ export table
+    def _build_table(self):
+        """Work out each column's text and the width it needs."""
+        model = GanttTableModel(self.project)
+        model.set_layout(self.L)
+        self._model = model
+        font, bold = gfont(9), gfont(9, bold=True)
+        fm, fmb = QFontMetricsF(font), QFontMetricsF(bold)
+        pad = S(8)
+        swatch = S(16)
+        align = {C_ID: Qt.AlignHCenter, C_DAYS: Qt.AlignHCenter, C_DONE: Qt.AlignHCenter}
+        for c, title in enumerate(COLS):
+            texts = [self.cell_text(r, c) for r in range(len(self.L.rows))]
+            if c not in (C_ID, C_TASK) and not any(texts):
+                continue                                   # nothing to show in this column
+            widths = [fmb.horizontalAdvance(title)]
+            for r, t in enumerate(texts):
+                kind, rid = self.L.rows[r]
+                extra = 0.0
+                if c == C_TASK and kind == "t":
+                    indent = S(18) if self.project.nodes[rid].section is not None else S(8)
+                    extra = indent - pad + swatch
+                widths.append((fmb if kind == "s" else fm).horizontalAdvance(t) + extra)
+            self.cols.append({"c": c, "title": title, "w": max(widths) + 2 * pad + S(2),
+                              "align": align.get(c, Qt.AlignLeft)})
+
+    def cell_text(self, r: int, c: int) -> str:
+        v = self._model.data(self._model.index(r, c), Qt.DisplayRole)
+        text = "" if v is None else str(v).strip()
+        kind, rid = self.L.rows[r]
+        if kind == "s" and c == C_ID:
+            return ""                      # the ▾/▸ goes with the section name instead
+        if kind == "s" and c == C_TASK:
+            sec = self.project.sections[rid]
+            text = ("▸ " if sec.collapsed else "▾ ") + text
+        return text
 
     def size(self):
         return self.names_w + self.L.width, self.L.height
@@ -458,11 +505,12 @@ class GanttPainter:
                                      QPointF(x, y + S(10))]))
 
     def _paint_names(self, p):
+        """The task table on the left of an exported chart."""
         nw = self.names_w
         total_h = self.L.height
         p.fillRect(QRectF(0, HEADER_H, nw, total_h - HEADER_H), QColor("white"))
         font, bold = gfont(9), gfont(9, bold=True)
-        fm = QFontMetricsF(font)
+        pad = S(8)
         for r, (kind, rid) in enumerate(self.L.rows):
             y = HEADER_H + r * ROW_H
             if kind == "s":
@@ -470,31 +518,41 @@ class GanttPainter:
                 band = QColor(sec.color)
                 band.setAlpha(26)
                 p.fillRect(QRectF(0, y, nw, ROW_H), band)
-                start, end, count = self.L.section_info.get(rid, (None, None, 0))
-                p.setFont(bold)
-                p.setPen(QColor(sec.color).darker(130))
-                arrow = "▸" if sec.collapsed else "▾"
-                p.drawText(QRectF(S(8), y, nw - S(120), ROW_H), Qt.AlignVCenter | Qt.AlignLeft,
-                           QFontMetricsF(bold).elidedText(f"{arrow} {sec.name}", Qt.ElideRight, nw - S(124)))
-                dates = f"{start:%d %b} – {end:%d %b}" if start else f"{count} tasks"
-                p.setFont(font)
-                p.drawText(QRectF(nw - S(112), y, S(104), ROW_H), Qt.AlignVCenter | Qt.AlignRight, dates)
-            else:
-                n = self.project.nodes[rid]
-                indent = S(18) if n.section is not None else S(8)
-                p.setPen(Qt.NoPen)
-                p.setBrush(self.bar_color(rid))
-                p.drawRoundedRect(QRectF(indent, y + ROW_H / 2 - S(5), S(10), S(10)), 2, 2)
-                p.setFont(font)
-                p.setPen(TEXT)
-                end = self.project.end_date(rid)
-                dates = f"{n.start:%d %b} – {end:%d %b}" if n.start else "unscheduled"
-                p.drawText(QRectF(indent + S(16), y, nw - indent - S(132), ROW_H), Qt.AlignVCenter | Qt.AlignLeft,
-                           fm.elidedText(one_line(n.text), Qt.ElideRight, nw - indent - S(136)))
-                p.setPen(MUTED)
-                p.drawText(QRectF(nw - S(112), y, S(104), ROW_H), Qt.AlignVCenter | Qt.AlignRight, dates)
+            x = 0.0
+            for col in self.cols:
+                c, w = col["c"], col["w"]
+                text = self.cell_text(r, c)
+                left = x + pad
+                if kind == "s":
+                    p.setFont(bold)
+                    p.setPen(QColor(self.project.sections[rid].color).darker(140))
+                else:
+                    p.setFont(font)
+                    fg = self._model.data(self._model.index(r, c), Qt.ForegroundRole)
+                    p.setPen(fg if isinstance(fg, QColor) else TEXT)
+                    if c == C_TASK:
+                        n = self.project.nodes[rid]
+                        indent = S(18) if n.section is not None else S(8)
+                        p.save()
+                        p.setPen(Qt.NoPen)
+                        p.setBrush(self.bar_color(rid))
+                        p.drawRoundedRect(QRectF(x + indent, y + ROW_H / 2 - S(5), S(10), S(10)), 2, 2)
+                        p.restore()
+                        left = x + indent + S(16)
+                        if not n.on_flow:          # Gantt-only tasks in italics, as on screen
+                            f = gfont(9, italic=True)
+                            p.setFont(f)
+                p.drawText(QRectF(left, y, x + w - pad - left, ROW_H),
+                           Qt.AlignVCenter | col["align"] | Qt.TextDontClip, text)
+                x += w
             p.setPen(QPen(GRIDLINE, 1))
             p.drawLine(QPointF(0, y + ROW_H), QPointF(nw, y + ROW_H))
+        # column dividers
+        p.setPen(QPen(GRIDLINE, 1))
+        x = 0.0
+        for col in self.cols[:-1]:
+            x += col["w"]
+            p.drawLine(QPointF(x, 0), QPointF(x, total_h))
         p.setPen(QPen(QColor("#9CA3AF"), 1))
         p.drawLine(QPointF(nw, 0), QPointF(nw, total_h))
 
@@ -570,9 +628,15 @@ class GanttPainter:
         if nw:
             p.fillRect(QRectF(0, top, nw, HEADER_H), QColor("#F9FAFB"))
             p.setFont(top_font)
-            p.setPen(TEXT)
-            p.drawText(QRectF(S(10), top, nw - S(20), HEADER_H), Qt.AlignVCenter | Qt.AlignLeft, "Task")
-            p.drawText(QRectF(S(10), top, nw - S(20), HEADER_H), Qt.AlignVCenter | Qt.AlignRight, "Dates")
+            x = 0.0
+            for col in self.cols:
+                p.setPen(TEXT)
+                p.drawText(QRectF(x + S(8), top, col["w"] - S(16), HEADER_H),
+                           Qt.AlignVCenter | col["align"] | Qt.TextDontClip, col["title"])
+                x += col["w"]
+                if col is not self.cols[-1]:
+                    p.setPen(QPen(GRIDLINE, 1))
+                    p.drawLine(QPointF(x, top), QPointF(x, top + HEADER_H))
             p.setPen(QPen(QColor("#9CA3AF"), 1))
             p.drawLine(QPointF(0, top + HEADER_H), QPointF(nw, top + HEADER_H))
             p.drawLine(QPointF(nw, top), QPointF(nw, top + HEADER_H))
