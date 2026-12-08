@@ -140,6 +140,12 @@ class MainWindow(QMainWindow):
         self.panel.manage_people.connect(self.manage_people)
         self.gantt.show_on_flowchart.connect(self.show_on_flowchart)
         self.gantt.place_on_flowchart.connect(self.place_on_flowchart)
+        # one connection highlight, shown on both pages
+        self.scene.highlight_changed.connect(lambda: self.gantt.set_highlight(self.scene.highlight))
+        self.gantt.highlight_requested.connect(
+            lambda nid, up, down, direct, loops: self.scene.highlight_connections(
+                nid, up=up, down=down, direct=direct, loops=loops))
+        self.gantt.clear_highlight_requested.connect(self.scene.clear_highlight)
         self.gantt.message.connect(self.status)
         self.scene.message.connect(self.status)
         self.scene.edge_double_clicked.connect(lambda _: self.panel.focus_label())

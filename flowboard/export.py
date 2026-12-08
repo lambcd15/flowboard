@@ -68,11 +68,12 @@ def flow_source(scene) -> Source:
     return Source(scene.content_rect(), draw, lambda: _clean_scene(scene))
 
 
-def gantt_source(project) -> Source:
+def gantt_source(project, highlight=None) -> Source:
     s = project.settings
     gantt.set_text_scale(s.gantt_text_scale)
     layout = build_layout(project, s.gantt_day_width, pad_after=12)
     gp = GanttPainter(project, layout, s.gantt_color_by, table=True)   # full, unclipped columns
+    gp.hl = highlight                                     # show a connection highlight, if one is on
     w, h = gp.size()
 
     def draw(p, target, source):
@@ -88,7 +89,7 @@ def gantt_source(project) -> Source:
 
 
 def make_source(opts: ExportOptions, project, scene) -> Source:
-    return flow_source(scene) if opts.what == "flow" else gantt_source(project)
+    return flow_source(scene) if opts.what == "flow" else gantt_source(project, scene.highlight)
 
 
 # ----------------------------------------------------------------- output

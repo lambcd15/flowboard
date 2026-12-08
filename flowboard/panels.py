@@ -767,6 +767,8 @@ SHORTCUTS_HTML = """
 <table cellspacing=4>
 <tr><td><b>Drag a bar</b></td><td>Sideways: move the task's dates · up/down: move its row</td></tr>
 <tr><td><b>Drag table rows</b> / <b>Alt+↑ ↓</b></td><td>Shuffle rows (and move tasks between sections)</td></tr>
+<tr><td><b>Shift+drag on the chart</b></td><td>Select every task the box touches; then drag one bar to move them all</td></tr>
+<tr><td><b>Right-click a task → Highlight connections</b></td><td>Same highlight as the flowchart, shown on both pages (Esc clears)</td></tr>
 <tr><td><b>Drag a bar's right end</b></td><td>Change its length</td></tr>
 <tr><td><b>Double-click an empty row</b></td><td>Schedule the task from that day</td></tr>
 <tr><td><b>Double-click a bar</b></td><td>Show the box on the flowchart</td></tr>

@@ -32,7 +32,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QColorDialog, QComb
                                QPushButton, QScrollArea, QSizePolicy, QSpinBox, QSplitter,
                                QStyledItemDelegate, QTableView, QToolTip, QVBoxLayout, QWidget)
 
-from .canvas import px_font
+from .canvas import HL_DIM, HL_DOWN, HL_ORIGIN, HL_UP, highlight_role, px_font
 from .model import Project
 from .panels import PeopleDialog, PeoplePicker, from_qdate, swatch_icon, to_qdate
 
@@ -247,8 +247,8 @@ class GanttPainter:
 
     # --------------------------------------------------------- geometry
     def schedule_of(self, nid, preview=None):
-        if preview and preview[0] == nid:
-            return preview[1], preview[2]
+        if preview and nid in preview:          # {nid: (start, duration)} while dragging
+            return preview[nid]
         n = self.project.nodes[nid]
         return n.start, n.duration
 
@@ -300,8 +300,14 @@ class GanttPainter:
                 p.drawLine(QPointF(x, HEADER_H), QPointF(x, total_h))
 
         # rows
+        hl = getattr(self, "hl", None)
         for r, (kind, rid) in enumerate(L.rows):
             y = HEADER_H + r * ROW_H
+            role = highlight_role(hl, "n", rid) if kind == "t" else None
+            if role:
+                band = QColor({"origin": HL_ORIGIN, "up": HL_UP}.get(role, HL_DOWN))
+                band.setAlpha(38)
+                p.fillRect(QRectF(0, y, total_w, ROW_H), band)
             if kind == "s":
                 sec = self.project.sections[rid]
                 band = QColor(sec.color)
@@ -327,7 +333,9 @@ class GanttPainter:
 
         self._paint_sections(p)
         self._paint_dependencies(p, preview)
+        p.setOpacity(1.0)
         self._paint_bars(p, preview, selected)
+        p.setOpacity(1.0)
         self._paint_deadlines(p, preview)
         if nw:
             self._paint_names(p)
@@ -393,6 +401,7 @@ class GanttPainter:
                 self.link_paths.append((s, d, path))
                 if chosen == (s, d):
                     self._paint_link_selected(p, path)
+                p.setOpacity(HL_DIM if self._link_role(s, d) == "dim" else 1.0)
                 p.setPen(QPen(PARALLEL, 1.4, Qt.DotLine))
                 p.setBrush(Qt.NoBrush)
                 p.drawPath(path)
@@ -403,6 +412,10 @@ class GanttPainter:
                 continue
             bad = (s, d) in self.L.conflicts
             color = OVERLAP if bad else QColor("#94A3B8")
+            lr = self._link_role(s, d)
+            if isinstance(lr, QColor):
+                color = lr
+            p.setOpacity(HL_DIM if lr == "dim" else 1.0)
             x1, y1 = rs.right(), rs.center().y()
             x2, y2 = rd.left(), rd.center().y()
             path = QPainterPath(QPointF(x1, y1))
@@ -458,6 +471,9 @@ class GanttPainter:
             if not rect:
                 continue
             n = self.project.nodes[nid]
+            hl = getattr(self, "hl", None)
+            role = highlight_role(hl, "n", nid)
+            p.setOpacity(HL_DIM if hl and role is None else 1.0)
             fill = self.bar_color(nid)
             late = nid in self.L.late
             overlapped = nid in conflict_targets
@@ -465,7 +481,7 @@ class GanttPainter:
             p.setPen(QPen(border, 2 if overlapped or late or nid in selected else 1))
             p.setBrush(fill)
             p.drawRoundedRect(rect, 4, 4)
-            if overlapped and not (preview and preview[0] in (nid,)):
+            if overlapped and not (preview and nid in preview):
                 # the part of this task that runs while a task it follows is
                 # still going: purple cross-hatch
                 for (s, d) in self.L.conflicts:
@@ -482,7 +498,7 @@ class GanttPainter:
                         p.drawRect(span)
                         p.setBrush(QBrush(QColor(124, 58, 237, 170), Qt.DiagCrossPattern))
                         p.drawRect(span)
-            if late and not (preview and preview[0] == nid):
+            if late and not (preview and nid in preview):
                 # the overrun past the due date is hatched red
                 x_due = self.names_w + self.L.x(n.deadline) + self.L.day_w
                 over = QRectF(x_due, rect.top(), rect.right() - x_due, rect.height())
@@ -512,6 +528,18 @@ class GanttPainter:
                 p.drawText(QRectF(rect.right() + S(6), rect.top() - 2, S(400), rect.height() + 4),
                            Qt.AlignVCenter | Qt.AlignLeft, fm.elidedText(label, Qt.ElideRight, S(400)))
 
+    def _link_role(self, s, d):
+        """Colour for the Gantt link s -> d under the current highlight."""
+        hl = getattr(self, "hl", None)
+        if not hl:
+            return None
+        o = hl["origin"]
+        if d in hl["down"] and (s == o or s in hl["down"]):
+            return HL_DOWN
+        if s in hl["up"] and (d == o or d in hl["up"]):
+            return HL_UP
+        return "dim"
+
     def _paint_deadlines(self, p, preview):
         """A flag on each row at the task's due date (red if it will be late)."""
         for r, (kind, nid) in enumerate(self.L.rows):
@@ -537,12 +565,18 @@ class GanttPainter:
         p.fillRect(QRectF(0, HEADER_H, nw, total_h - HEADER_H), QColor("white"))
         font, bold = gfont(9), gfont(9, bold=True)
         pad = S(8)
+        hl = getattr(self, "hl", None)
         for r, (kind, rid) in enumerate(self.L.rows):
             y = HEADER_H + r * ROW_H
             if kind == "s":
                 sec = self.project.sections[rid]
                 band = QColor(sec.color)
                 band.setAlpha(26)
+                p.fillRect(QRectF(0, y, nw, ROW_H), band)
+            hr = highlight_role(hl, "n", rid) if kind == "t" else None
+            if hr:
+                band = QColor({"origin": HL_ORIGIN, "up": HL_UP}.get(hr, HL_DOWN))
+                band.setAlpha(38)
                 p.fillRect(QRectF(0, y, nw, ROW_H), band)
             x = 0.0
             for col in self.cols:
@@ -682,6 +716,8 @@ class GanttChart(QWidget):
     text_step = Signal(int)
     menu_requested = Signal(str, int, object, object)   # kind, id, global pos, date
     link_menu_requested = Signal(int, int, object)     # src, dst, global pos
+    band_selected = Signal(object)                     # set of task ids (Shift+drag box)
+    escape_pressed = Signal()
     delete_link_requested = Signal(int, int)
 
     def __init__(self, project: Project):
@@ -695,6 +731,8 @@ class GanttChart(QWidget):
         self._link = None           # {"src": nid, "pos": QPointF}
         self._hover_nid = None
         self.selected_link = None   # (src, dst) of a clicked link line
+        self.highlight = None       # connection highlight shared with the flowchart
+        self._band = None           # Shift+drag selection box
         self.setMouseTracking(True)
         self.setFocusPolicy(Qt.ClickFocus)    # so Delete reaches a selected link
 
@@ -711,8 +749,16 @@ class GanttChart(QWidget):
             return
         p = QPainter(self)
         self.gp.selected_link = self.selected_link
+        self.gp.hl = self.highlight
         self.gp.paint(p, QRectF(e.rect()), header_y=self.header_y,
                       preview=self.preview, selected=self.selected)
+        if self._band:
+            band = QRectF(self._band["o"], self._band["cur"]).normalized()
+            fill = QColor(LINK)
+            fill.setAlpha(30)
+            p.setPen(QPen(LINK, 1.2, Qt.DashLine))
+            p.setBrush(fill)
+            p.drawRect(band)
         # link dot on the hovered bar, and the rubber band while linking
         hover = self._link["src"] if self._link else self._hover_nid
         if hover is not None:
@@ -779,6 +825,11 @@ class GanttChart(QWidget):
             sec = self.project.sections[rid]
             self.project.update_section(rid, undoable=False, collapsed=not sec.collapsed)
             return
+        # Shift+drag from anywhere off a bar draws a selection box
+        if e.modifiers() & Qt.ShiftModifier and mode is None and kind != "s":
+            self._band = {"o": pos, "cur": pos, "base": set(self.selected), "moved": False,
+                          "rid": rid if kind == "t" else None}
+            return
         # a click on a link line (not on a bar) selects that link
         link = self.gp.link_at(pos) if mode is None else None
         if link is not None:
@@ -789,20 +840,35 @@ class GanttChart(QWidget):
         if self.selected_link is not None:
             self.selected_link = None
             self.update()
-        if kind == "t":
-            self.clicked.emit(rid, bool(e.modifiers() & (Qt.ShiftModifier | Qt.ControlModifier)))
+        additive = bool(e.modifiers() & (Qt.ShiftModifier | Qt.ControlModifier))
+        in_group = kind == "t" and rid in self.selected and len(self.selected) > 1
+        if kind == "t" and not (in_group and not additive):
+            self.clicked.emit(rid, additive)
         if mode == "link":
             self._link = {"src": rid, "pos": pos}
         elif kind == "t":
             # on a bar: drag sideways to change dates, or up/down to shuffle the row.
             # off the bar (anywhere else on the row): drag up/down to shuffle.
             n = self.project.nodes[rid]
+            # dragging one of several selected bars moves them all together
+            members = (sorted(self.selected) if in_group and not additive and mode != "resize"
+                       else [rid])
+            group = {m: (self.project.nodes[m].start, self.project.nodes[m].duration)
+                     for m in members if m in self.project.nodes}
             self._drag = {"nid": rid, "mode": mode or "row", "x0": pos.x(), "y0": pos.y(),
-                          "start": n.start, "dur": n.duration,
+                          "start": n.start, "dur": n.duration, "group": group,
+                          "defer_click": in_group and not additive,
                           "end": self.project.end_date(rid), "axis": None, "insert": None}
 
     def mouseMoveEvent(self, e):
         pos = e.position()
+        if self._band:
+            self._band["cur"] = pos
+            if (pos - self._band["o"]).manhattanLength() > 3:
+                self._band["moved"] = True
+                self.band_selected.emit(self._band["base"] | self._in_band())
+            self.update()
+            return
         if self._link:
             self._link["pos"] = pos
             self.update()
@@ -826,11 +892,12 @@ class GanttChart(QWidget):
             delta = round(dx / self.gp.L.day_w)
             cal = self.project.calendar()
             if d["mode"] == "move":
-                self.preview = (d["nid"], d["start"] + timedelta(days=delta), d["dur"])
+                self.preview = {m: (st + timedelta(days=delta), du)
+                                for m, (st, du) in d["group"].items() if st}
             else:
                 end = max(d["end"] + timedelta(days=delta), d["start"])
-                self.preview = (d["nid"], d["start"],
-                                cal.workdays_between(cal.next_workday(d["start"]), end))
+                self.preview = {d["nid"]: (d["start"],
+                                           cal.workdays_between(cal.next_workday(d["start"]), end))}
             self.update()
             return
         if not self.gp:
@@ -883,7 +950,27 @@ class GanttChart(QWidget):
             self._hover_nid = None
             self.update()
 
+    def _in_band(self) -> set:
+        """Tasks whose bar (or, if unscheduled, whose row) the box touches."""
+        band = QRectF(self._band["o"], self._band["cur"]).normalized()
+        out = set()
+        for r, (kind, nid) in enumerate(self.gp.L.rows):
+            if kind != "t":
+                continue
+            rect = self.gp.bar_rect(r, nid)
+            if rect is None:
+                rect = QRectF(0, HEADER_H + r * ROW_H, self.width(), ROW_H)
+            if rect.intersects(band):
+                out.add(nid)
+        return out
+
     def mouseReleaseEvent(self, e):
+        if self._band:
+            b, self._band = self._band, None
+            if not b["moved"] and b["rid"] is not None:     # Shift+click on an empty row
+                self.clicked.emit(b["rid"], True)
+            self.update()
+            return
         if self._link:
             src = self._link["src"]
             self._link = None
@@ -902,9 +989,16 @@ class GanttChart(QWidget):
                 self.reorder_requested.emit(d["nid"], d["insert"])
             self.update()
             return
-        if prev and (prev[1] != d["start"] or prev[2] != d["dur"]):
-            cal = self.project.calendar()
-            self.project.update_node(d["nid"], start=cal.next_workday(prev[1]), duration=prev[2])
+        if d["axis"] is None and d.get("defer_click"):
+            self.clicked.emit(d["nid"], False)      # plain click inside a group: just this one
+        changes = {}
+        cal = self.project.calendar()
+        for m, (st, du) in (prev or {}).items():
+            old = d["group"].get(m, (d["start"], d["dur"]))
+            if (st, du) != old:
+                changes[m] = {"start": cal.next_workday(st), "duration": du}
+        if changes:
+            self.project.update_many(changes)        # one undo step for the whole group
         self.update()
 
     def mouseDoubleClickEvent(self, e):
@@ -927,6 +1021,9 @@ class GanttChart(QWidget):
         if self.selected_link and e.key() == Qt.Key_Escape:
             self.selected_link = None
             self.update()
+            return
+        if e.key() == Qt.Key_Escape:
+            self.escape_pressed.emit()
             return
         super().keyPressEvent(e)
 
@@ -968,6 +1065,7 @@ class GanttTableModel(QAbstractTableModel):
         self.rows: list[tuple[str, int]] = []
         self.layout: GanttLayout | None = None
         self.conflict_ids: set[int] = set()
+        self.highlight = None
 
     def set_layout(self, layout: GanttLayout):
         self.layout = layout
@@ -1059,6 +1157,14 @@ class GanttTableModel(QAbstractTableModel):
         if role == Qt.DecorationRole and c == C_TASK:
             col = n.color if n.color.upper() != "#FFFFFF" else "#CBD5E1"
             return swatch_icon(col, 10)
+        if self.highlight and role in (Qt.BackgroundRole, Qt.ForegroundRole):
+            hr = highlight_role(self.highlight, "n", rid)
+            if role == Qt.BackgroundRole and hr:
+                band = QColor({"origin": HL_ORIGIN, "up": HL_UP}.get(hr, HL_DOWN))
+                band.setAlpha(45)
+                return band
+            if role == Qt.ForegroundRole and hr is None:
+                return QColor("#B6BCC6")              # faded: not connected
         if role == Qt.ForegroundRole:
             if c == C_START and rid in self.conflict_ids:
                 return QColor(OVERLAP)
@@ -1290,6 +1396,9 @@ class GanttTable(QTableView):
     def keyPressEvent(self, e):
         idx = self.currentIndex()
         if self.state() != QAbstractItemView.EditingState:
+            if e.key() == Qt.Key_Escape and self.page.chart.highlight:
+                self.page.clear_highlight_requested.emit()
+                return
             if e.modifiers() & Qt.AltModifier and e.key() in (Qt.Key_Up, Qt.Key_Down):
                 self.page.nudge_rows(-1 if e.key() == Qt.Key_Up else 1)
                 return
@@ -1307,6 +1416,8 @@ class GanttPage(QWidget):
     show_on_flowchart = Signal(int)
     place_on_flowchart = Signal(list)
     message = Signal(str)
+    highlight_requested = Signal(int, bool, bool, bool, bool)   # id, up, down, direct, loops
+    clear_highlight_requested = Signal()
 
     def __init__(self, project: Project):
         super().__init__()
@@ -1346,6 +1457,16 @@ class GanttPage(QWidget):
         self.to_flow.clicked.connect(self._place_all)
         bar1.addWidget(self.to_flow)
         bar1.addStretch()
+        self.hl_key = QLabel()
+        self.hl_key.setStyleSheet("background: #F8FAFC; border: 1px solid #CBD5E1; border-radius: 6px;"
+                                  " padding: 2px 8px; color: #374151;")
+        self.hl_key.hide()
+        bar1.addWidget(self.hl_key)
+        self.hl_clear = QPushButton("Clear highlight")
+        self.hl_clear.setToolTip("Esc")
+        self.hl_clear.clicked.connect(self.clear_highlight_requested.emit)
+        self.hl_clear.hide()
+        bar1.addWidget(self.hl_clear)
 
         # toolbar, row 2: timeline -------------------------------------------
         bar2 = QHBoxLayout()
@@ -1461,6 +1582,8 @@ class GanttPage(QWidget):
         self.chart.menu_requested.connect(self._chart_menu)
         self.chart.reorder_requested.connect(self._chart_reorder)
         self.chart.link_menu_requested.connect(self._link_menu)
+        self.chart.band_selected.connect(self._select_rows)
+        self.chart.escape_pressed.connect(self.clear_highlight_requested.emit)
         self.chart.delete_link_requested.connect(self.delete_link)
 
         vbar_chart = self.scroll.verticalScrollBar()
@@ -1677,6 +1800,39 @@ class GanttPage(QWidget):
     def move_to_section(self, node_ids, sid):
         self.project.update_many({i: {"section": sid} for i in node_ids})
 
+    # ------------------------------------------------ connection highlight
+    def set_highlight(self, h):
+        """Show the highlight started on either page (shared with the flowchart)."""
+        self.chart.highlight = h
+        self.model.highlight = h
+        self.chart.update()
+        self.table.viewport().update()
+        if h:
+            parts = [f"<span style='color:{HL_ORIGIN.name()}'>●</span> "
+                     f"#{h['origin']} {one_line(self.project.nodes[h['origin']].text)[:30]}"
+                     if h["origin"] in self.project.nodes else ""]
+            if h["up"]:
+                parts.append(f"<span style='color:{HL_UP.name()}'>●</span> upstream {len(h['up'])}")
+            if h["down"]:
+                parts.append(f"<span style='color:{HL_DOWN.name()}'>●</span> downstream {len(h['down'])}")
+            self.hl_key.setText("&nbsp;&nbsp;".join(x for x in parts if x))
+        self.hl_key.setVisible(bool(h))
+        self.hl_clear.setVisible(bool(h))
+
+    def _highlight_menu(self, m, nid):
+        hl = m.addMenu("Highlight connections")
+        req = self.highlight_requested.emit
+        hl.addAction("Both ways – upstream orange, downstream green",
+                     lambda: req(nid, True, True, False, False))
+        hl.addAction("Downstream – what this leads to", lambda: req(nid, False, True, False, False))
+        hl.addAction("Upstream – what leads to this", lambda: req(nid, True, False, False, False))
+        hl.addSeparator()
+        hl.addAction("Direct links only (one link away)", lambda: req(nid, True, True, True, False))
+        hl.addAction("Both ways, following loop / drawing-only arrows too",
+                     lambda: req(nid, True, True, False, True))
+        if self.chart.highlight:
+            m.addAction("Clear highlight\tEsc", self.clear_highlight_requested.emit)
+
     # ---------------------------------------------------------------- links
     def delete_link(self, src: int, dst: int):
         p = self.project
@@ -1805,6 +1961,10 @@ class GanttPage(QWidget):
         one = len(ids) == 1
         m = QMenu(self)
         m.addAction("Add task below", lambda: self.add_task())
+        if one:
+            self._highlight_menu(m, ids[0])
+        elif self.chart.highlight:
+            m.addAction("Clear highlight\tEsc", self.clear_highlight_requested.emit)
         # links into these tasks: sequential or parallel, and overlaps
         incoming = [e for e in p.edges.values()
                     if e.dst in ids and e.dependency and e.src in p.nodes and p.nodes[e.src].is_task]

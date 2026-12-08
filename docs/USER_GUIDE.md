@@ -152,6 +152,15 @@ Dropping a row into another section moves the task into that section. Dragging a
 
 The **ID** column is each task's permanent number.
 
+**Selecting and moving several tasks.**
+
+* **Shift+drag** on the chart, starting anywhere that isn't a bar, draws a selection box. Every task whose bar it touches (or, for an unscheduled task, whose row it touches) joins the selection, and the table follows.
+* **Shift+click** or **Ctrl+click** bars to add or remove single tasks. In the table, Shift selects a range and Ctrl toggles a row.
+* **Moving a group:** drag any selected bar **sideways** and all the selected tasks move by the same number of days, which is one Ctrl+Z to undo. Drag **up or down** to move all their rows together. Dragging a bar's right end still resizes just that one task.
+* **A plain click** on one bar of a selected group selects just that task.
+
+**Highlighting connections** works here too. Right-click a task → **Highlight connections**: upstream rows are tinted **orange**, downstream rows **green**, the task itself **purple**, and the rest are faded. The highlight is shared with the flowchart: start it on either page and both show it. A key at the top right of the Gantt shows the counts. **Esc** or *Clear highlight* clears it everywhere. Gantt exports show the highlight while it's on.
+
 **Deleting links.** A link in the Gantt is the same arrow as on the flowchart, so deleting it removes both, and **Ctrl+Z** brings it back.
 
 * **Click a link line** in the chart to select it (it glows blue), then press **Delete**.

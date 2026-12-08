@@ -37,6 +37,20 @@ HL_UP = QColor("#EA580C")       # upstream: what leads to the box
 HL_DOWN = QColor("#16A34A")     # downstream: what the box leads to
 HL_ORIGIN = QColor("#7C3AED")   # the box you started from
 HL_DIM = 0.22                   # how faint everything else gets
+
+
+def highlight_role(h, kind: str, i):
+    """Where node/arrow i sits in highlight h: 'origin', 'up', 'down',
+    'both' or None.  Shared by the flowchart and the Gantt chart."""
+    if not h:
+        return None
+    if kind == "n":
+        if i == h["origin"]:
+            return "origin"
+        up, dn = i in h["up"], i in h["down"]
+    else:
+        up, dn = i in h["up_e"], i in h["down_e"]
+    return "both" if up and dn else "up" if up else "down" if dn else None
 OVERLAP_C = QColor("#7C3AED")
 GRID = 10            # snap grid
 DOT_SPACING = 20     # background dots
@@ -817,16 +831,7 @@ class FlowScene(QGraphicsScene):
             self._refresh_highlight()
 
     def highlight_role(self, kind: str, i: int):
-        h = self.highlight
-        if not h:
-            return None
-        if kind == "n":
-            if i == h["origin"]:
-                return "origin"
-            up, dn = i in h["up"], i in h["down"]
-        else:
-            up, dn = i in h["up_e"], i in h["down_e"]
-        return "both" if up and dn else "up" if up else "down" if dn else None
+        return highlight_role(self.highlight, kind, i)
 
     def highlighted_ids(self):
         h = self.highlight or {}

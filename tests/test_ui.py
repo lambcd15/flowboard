@@ -8,7 +8,7 @@ import pytest
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "examples"))
 
-from PySide6.QtCore import QPoint, Qt  # noqa: E402
+from PySide6.QtCore import QPoint, QPointF, Qt  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
@@ -675,3 +675,64 @@ def test_delete_link_that_runs_through_a_note(app):
     assert p.delete_link(a.id, b.id) == 1
     assert (a.id, b.id) not in p.dependencies()
     assert any(e.src == a.id and e.dst == note.id for e in p.edges.values())   # a → note kept
+
+
+# ------------------------------------------- Gantt box-select, group move, highlight
+def test_shift_drag_box_selects_and_group_moves(window, app):
+    p, page = window.project, window.gantt
+    window.tabs.setCurrentIndex(1)
+    page.refresh()
+    chart = page.chart
+    L = page.layout_
+    tasks = [nid for nid in L.task_rows() if p.nodes[nid].start][:3]
+    rects = [chart.gp.bar_rect(L.rows.index(("t", t)), t) for t in tasks]
+    # box from left of the first bar's row down to the third bar's row
+    x0 = int(min(r.left() for r in rects)) - 4
+    start = QPoint(x0, int(rects[0].center().y()))
+    end = QPoint(int(max(r.right() for r in rects)), int(rects[2].center().y()))
+    if chart._hit(QPointF(start))[3] is not None:         # make sure we start off a bar
+        start = QPoint(2, start.y())
+    QTest.mousePress(chart, Qt.LeftButton, Qt.ShiftModifier, start)
+    QTest.mouseMove(chart, start + QPoint(10, 10))
+    QTest.mouseMove(chart, end)
+    QTest.mouseRelease(chart, Qt.LeftButton, Qt.ShiftModifier, end)
+    picked = set(page.selected_task_ids())
+    assert set(tasks) <= picked
+    # drag one of them sideways: all selected tasks move by the same days
+    before = {t: p.nodes[t].start for t in picked if p.nodes[t].start}
+    t = tasks[1]
+    r = chart.gp.bar_rect(page.layout_.rows.index(("t", t)), t)
+    grab = QPoint(int(r.center().x()), int(r.center().y()))
+    drop = grab + QPoint(int(chart.gp.L.day_w * 7), 0)        # a week later
+    QTest.mousePress(chart, Qt.LeftButton, Qt.NoModifier, grab)
+    QTest.mouseMove(chart, grab + QPoint(6, 0))
+    QTest.mouseMove(chart, drop)
+    QTest.mouseRelease(chart, Qt.LeftButton, Qt.NoModifier, drop)
+    for tid, old in before.items():
+        assert p.nodes[tid].start >= old + timedelta(days=7), tid
+    p.undo()                                                    # one undo puts them all back
+    assert all(p.nodes[tid].start == old for tid, old in before.items())
+
+
+def test_highlight_shared_between_pages(window, app):
+    p, page, scene = window.project, window.gantt, window.scene
+    lenses = next(n.id for n in p.nodes.values() if n.text == "Research camera lenses")
+    order = next(n.id for n in p.nodes.values() if n.text == "Order camera and lenses")
+    brief = next(n.id for n in p.nodes.values() if n.text.startswith("Client brief"))
+    lights = next(n.id for n in p.nodes.values() if n.text == "Research lights")
+    # started from the Gantt's right-click menu
+    page.highlight_requested.emit(lenses, True, True, False, False)
+    assert scene.highlight and scene.highlight["origin"] == lenses    # flowchart has it too
+    assert page.chart.highlight is scene.highlight and page.hl_key.isVisibleTo(page)
+    page.refresh()
+    row = lambda nid: page.layout_.rows.index(("t", nid))
+    bg = lambda nid: page.model.data(page.model.index(row(nid), 1), Qt.BackgroundRole)
+    assert bg(order) is not None and bg(brief) is not None            # downstream / upstream tinted
+    fg = page.model.data(page.model.index(row(lights), 1), Qt.ForegroundRole)
+    assert fg is not None and fg.name().upper() == "#B6BCC6"           # unrelated row faded
+    page.chart.grab()
+    # cleared from the Gantt with Esc: gone on both pages
+    page.chart.setFocus()
+    QTest.keyClick(page.chart, Qt.Key_Escape)
+    assert scene.highlight is None and page.chart.highlight is None
+    assert not page.hl_key.isVisibleTo(page)
