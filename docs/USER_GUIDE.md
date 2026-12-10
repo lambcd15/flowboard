@@ -89,6 +89,20 @@ Single-letter shortcuts only work while the board has focus. That means typing i
   * **Invert selection.**
 * **Gantt:** Shift+click or Ctrl+click bars to select several. In the table, Shift+click selects a range and Ctrl+click toggles a row.
 
+### Boundaries (sub-sections)
+
+A boundary is a labelled, tinted frame drawn behind boxes to mark a sub-section of the flow.
+
+* **Ctrl+G** (or *Insert → Boundary / sub-section*, or right-click a selection → *Draw a boundary around the selection*) draws one around the selected boxes and notes, with room for its title. With nothing selected, it puts an empty one at the mouse. Type the title straight away. Double-click the title strip to rename it later.
+* **Move it** by dragging the **title strip** or its **border**. Everything wholly inside comes along, including smaller boundaries inside it and hand-routed arrows between those boxes. Arrow keys nudge it and its contents together.
+* **Inside it, the board works as normal:** click boxes, double-click to add a box, or drag-select. Boxes don't belong to a boundary permanently. Whatever sits fully inside it when you move it goes with it, so drag a box in or out to change that.
+* **Resize** from the bottom-right corner. Boundaries can be **nested**, and smaller ones are always drawn on top of bigger ones.
+* **Colour** with **C** or the side panel's swatches. **Border** can be solid, dashed or dotted.
+* **Right-click** a boundary for **Make a Gantt section from this boundary** (its tasks go into a new section named after it), *Select everything inside* and *Rename*.
+* **Deleting** a boundary deletes only the frame. The boxes inside stay.
+* Arrows can't start or end on a boundary, and arrows run straight over boundaries without gaps.
+* The selection filter has a **Boundaries** button. A drag-selection only picks up a boundary when the selection box covers all of it.
+
 ### Highlighting connections
 
 Right-click a box → **Highlight connections** to see how it fits into the flow:
@@ -106,6 +120,7 @@ A key in the bottom-left shows how many boxes are in each direction. While a hig
 * **Where it attaches:** a hand-routed arrow attaches to the side of the box that faces its nearest bend, so it stays attached when boxes move. Moving both boxes together carries the whole route with them. *Reset to automatic route* in the side panel undoes the hand-routing.
 * **Crossing arrows:** where two arrows cross, one gets a small gap on each side of the other. On right-angle crossings the horizontal one is broken, as on a circuit diagram. Arrows that share a run from the same box (a trunk) don't get gaps.
 * **Passing behind a box:** an arrow that runs behind or along a box it isn't connected to stops short with a clear gap around that box. Only arrows that actually connect touch a box.
+* **Line style:** set any arrow to *Solid*, *Dashed* or *Dotted* under **Line** in its side panel. *Automatic* keeps the old rule: dashed for drawing-only arrows, solid otherwise.
 * **Selected arrows** are drawn whole, with no gaps, showing their grips: squares on runs, circles on bends.
 
 The **Properties** panel on the right edits whatever is selected:

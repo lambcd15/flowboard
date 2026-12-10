@@ -397,6 +397,137 @@ class NodeItem(QGraphicsItem):
 
 
 # ============================================================================
+FRAME_TITLE_H = 34     # height of a boundary's title strip (its drag handle)
+FRAME_EDGE = 8         # width of the grabbable border of a boundary
+
+PEN_STYLES = {"solid": Qt.SolidLine, "dashed": Qt.DashLine, "dotted": Qt.DotLine}
+
+
+class FrameItem(NodeItem):
+    """A boundary: a labelled, tinted frame drawn behind boxes to mark a
+    sub-section of the flow.
+
+    Grab it by the title strip or border to move it; everything wholly
+    inside comes along.  The inside is "see-through" for the mouse, so you
+    can still click boxes, double-click to add one, or drag-select in it.
+    """
+
+    def __init__(self, flow, node_id):
+        self._members: list[NodeItem] = []
+        self._last = None
+        super().__init__(flow, node_id)
+
+    def sync(self):
+        super().sync()
+        # bigger boundaries sit underneath smaller ones, all below arrows
+        self.setZValue(-3_000_000 - (self.w * self.h) / 1000.0)
+
+    def boundingRect(self) -> QRectF:
+        return QRectF(-4, -4, self.w + HANDLE + 8, self.h + HANDLE + 8)
+
+    def shape(self) -> QPainterPath:
+        p = QPainterPath()
+        p.addRoundedRect(self.rect(), 12, 12)
+        inner = QPainterPath()
+        inner.addRect(self.rect().adjusted(FRAME_EDGE, FRAME_TITLE_H, -FRAME_EDGE, -FRAME_EDGE))
+        p = p.subtracted(inner)
+        p.addRect(self._handle_rect())
+        return p
+
+    def _show_sides(self) -> bool:
+        return False
+
+    def title_rect(self) -> QRectF:
+        return QRectF(0, 0, self.w, FRAME_TITLE_H)
+
+    def paint(self, p: QPainter, option, widget=None):
+        n = self.flow.project.nodes.get(self.node_id)
+        if n is None:
+            return
+        selected = self.isSelected() and not self.flow.exporting
+        if self.flow.highlight:
+            p.setOpacity(HL_DIM)
+        base = QColor(n.color)
+        pastel = base.lightness() > 200
+        body = QColor(base)
+        body.setAlpha(70 if pastel else 26)
+        strip = QColor(base)
+        strip.setAlpha(170 if pastel else 70)
+        border = base.darker(150 if pastel else 110)
+        r = self.rect()
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setPen(Qt.NoPen)
+        p.setBrush(body)
+        p.drawRoundedRect(r, 12, 12)
+        # title strip (rounded at the top only)
+        clip = QPainterPath()
+        clip.addRoundedRect(r, 12, 12)
+        p.save()
+        p.setClipPath(clip)
+        p.fillRect(self.title_rect(), strip)
+        p.restore()
+        pen = QPen(SELECT if selected else border, 2.4 if selected else 1.6,
+                   PEN_STYLES.get(n.line, Qt.SolidLine))
+        p.setPen(pen)
+        p.setBrush(Qt.NoBrush)
+        p.drawRoundedRect(r.adjusted(0.8, 0.8, -0.8, -0.8), 12, 12)
+        if not self.editing:
+            f = px_font(n.font_size + 2, bold=True)
+            p.setFont(f)
+            p.setPen(TEXT_DARK if pastel else border.darker(120))
+            fm = QFontMetricsF(f)
+            title = n.text or "Boundary"
+            p.drawText(self.title_rect().adjusted(12, 0, -12, 0), Qt.AlignVCenter | Qt.AlignLeft,
+                       fm.elidedText(" ".join(title.split()), Qt.ElideRight, r.width() - 24))
+        if selected:
+            p.setPen(QPen(QColor("white"), 1.5))
+            p.setBrush(SELECT)
+            p.drawRect(self._handle_rect())
+
+    def cursor_at(self, pos: QPointF):
+        if self._on_handle(pos):
+            return Qt.SizeFDiagCursor
+        if self.title_rect().contains(pos):
+            return Qt.SizeAllCursor
+        return Qt.ArrowCursor
+
+    def members(self) -> list[NodeItem]:
+        """Everything wholly inside this boundary (boxes, notes, smaller boundaries)."""
+        r = self.scene_rect().adjusted(-1, -1, 1, 1)
+        return [it for nid, it in self.flow.node_items.items()
+                if it is not self and r.contains(it.scene_rect())]
+
+    def mousePressEvent(self, e):
+        if e.button() == Qt.LeftButton and not self._on_handle(e.pos()):
+            # selected members are moved by Qt itself; take the rest along
+            self._members = [m for m in self.members() if not m.isSelected()]
+            self._last = self.pos()
+        super().mousePressEvent(e)
+
+    def mouseReleaseEvent(self, e):
+        super().mouseReleaseEvent(e)
+        self._members, self._last = [], None
+
+    def mouseDoubleClickEvent(self, e):
+        if self.title_rect().contains(e.pos()):
+            self.flow.start_text_edit(self)
+
+    def itemChange(self, change, value):
+        result = super().itemChange(change, value)
+        if change == QGraphicsItem.ItemPositionHasChanged and self._last is not None:
+            delta = self.pos() - self._last
+            self._last = self.pos()
+            if self._members and (delta.x() or delta.y()):
+                self.flow._syncing = True          # members keep their exact offsets
+                try:
+                    for m in self._members:
+                        m.setPos(m.pos() + delta)
+                finally:
+                    self.flow._syncing = False
+        return result
+
+
+# ============================================================================
 class EdgeItem(QGraphicsItem):
     """An arrow from one NodeItem to another.  Drawn in board coordinates.
 
@@ -460,7 +591,8 @@ class EdgeItem(QGraphicsItem):
             obstacles = []
             if e.style == "auto":
                 for item in self.flow.node_items.values():
-                    if item is not self.src and item is not self.dst:
+                    if item is not self.src and item is not self.dst \
+                            and not isinstance(item, FrameItem):
                         r = item.scene_rect()
                         obstacles.append((r.x(), r.y(), r.width(), r.height()))
             pts = routing.route(s, t, e.style, obstacles)
@@ -500,7 +632,8 @@ class EdgeItem(QGraphicsItem):
             fm = QFontMetricsF(px_font(9))
             tw = min(220, fm.horizontalAdvance(e.label) + 12)
             th = fm.height() + 4
-            boxes = [it.scene_rect().adjusted(-4, -4, 4, 4) for it in self.flow.node_items.values()]
+            boxes = [it.scene_rect().adjusted(-4, -4, 4, 4) for it in self.flow.node_items.values()
+                     if not isinstance(it, FrameItem)]
             # longest run first, middle first; take the first spot clear of every box
             segs = sorted(zip(pts, pts[1:]), key=lambda s: -math.hypot(s[1][0] - s[0][0],
                                                                        s[1][1] - s[0][1]))
@@ -552,8 +685,10 @@ class EdgeItem(QGraphicsItem):
             for g in self.gaps:
                 holes.addRect(g)
             p.setClipPath(clip.subtracted(holes))
-        pen = QPen(color, 2.6 if selected else 3.2 if hl is not None else 2.0,
-                   Qt.SolidLine if e.dependency else Qt.DashLine, Qt.FlatCap, Qt.RoundJoin)
+        style = (PEN_STYLES[e.line] if e.line in PEN_STYLES
+                 else Qt.SolidLine if e.dependency else Qt.DashLine)     # "auto": dashed = drawing only
+        pen = QPen(color, 2.6 if selected else 3.2 if hl is not None else 2.0, style,
+                   Qt.FlatCap, Qt.RoundJoin)
         p.setPen(pen)
         p.setBrush(Qt.NoBrush)
         p.drawPath(self._path)
@@ -704,11 +839,11 @@ class InlineEditor(QGraphicsTextItem):
         self.flow, self.target = flow, target
         n = target.node
         self.setPlainText(n.text)
-        self.setFont(px_font(n.font_size))
+        self.setFont(px_font(n.font_size + 2, bold=True) if n.kind == "frame" else px_font(n.font_size))
         self.setDefaultTextColor(text_color_for(QColor(n.color)))
         self.setTextInteractionFlags(Qt.TextEditorInteraction)
         opt = self.document().defaultTextOption()
-        opt.setAlignment(Qt.AlignLeft if n.kind == "note" else Qt.AlignHCenter)
+        opt.setAlignment(Qt.AlignLeft if n.kind in ("note", "frame") else Qt.AlignHCenter)
         opt.setWrapMode(QTextOption.WrapAtWordBoundaryOrAnywhere)
         self.document().setDefaultTextOption(opt)
         self.setTextWidth(max(20, target.w - (34 if n.kind == "note" else 20)))
@@ -716,6 +851,9 @@ class InlineEditor(QGraphicsTextItem):
         self._place()
 
     def _place(self):
+        if self.target.node.kind == "frame":
+            self.setPos(8, 4)
+            return
         if self.target.node.kind == "note":
             self.setPos(8, 4)
         else:
@@ -869,7 +1007,7 @@ class FlowScene(QGraphicsScene):
         n = self.project.nodes.get(nid)
         if n is None or not n.on_flow or nid in self.node_items:
             return
-        item = NodeItem(self, nid)
+        item = FrameItem(self, nid) if n.kind == "frame" else NodeItem(self, nid)
         self.addItem(item)
         self.node_items[nid] = item
         self.schedule_rect_update()
@@ -897,7 +1035,8 @@ class FlowScene(QGraphicsScene):
         G, B = EdgeItem.GAP, EdgeItem.BOX_GAP
         items = {eid: it for eid, it in self.edge_items.items() if len(it.pts) >= 2}
         cross = routing.crossings({eid: it.pts for eid, it in items.items()})
-        rects = {nid: n.scene_rect() for nid, n in self.node_items.items()}
+        rects = {nid: n.scene_rect() for nid, n in self.node_items.items()
+                 if not isinstance(n, FrameItem)}       # arrows pass over boundaries freely
         for eid, it in items.items():
             gaps = [QRectF(x - G, y - G, 2 * G, 2 * G) for x, y in cross.get(eid, [])]
             bb = it._bounds
@@ -1108,7 +1247,7 @@ class FlowScene(QGraphicsScene):
         for item in self.items(pos):
             while item and not isinstance(item, NodeItem):
                 item = item.parentItem()
-            if item:
+            if item and not isinstance(item, FrameItem):    # arrows don't attach to boundaries
                 return item
         return None
 
@@ -1193,7 +1332,7 @@ class FlowScene(QGraphicsScene):
     # ------------------------------------------------------------ editing
     def start_text_edit(self, item: NodeItem):
         if self._editor:
-            self.finish_text_edit()
+            self.finish_text_edit(force=True)     # close the previous editor properly first
         self.clearSelection()
         item.setSelected(True)
         item.editing = True
@@ -1204,9 +1343,9 @@ class FlowScene(QGraphicsScene):
         cur.select(cur.SelectionType.Document)
         self._editor.setTextCursor(cur)
 
-    def finish_text_edit(self):
+    def finish_text_edit(self, force=False):
         ed = self._editor
-        if ed is None or ed.hasFocus():
+        if ed is None or (ed.hasFocus() and not force):
             return
         self._editor = None
         target = ed.target
@@ -1265,7 +1404,8 @@ class FlowScene(QGraphicsScene):
     def _free_spot(self, x, y, w, h):
         """Shift (x, y) until a w*h box there doesn't sit exactly on another."""
         for _ in range(50):
-            if not any(abs(n.x - x) < 5 and abs(n.y - y) < 5 for n in self.board_nodes()):
+            if not any(abs(n.x - x) < 5 and abs(n.y - y) < 5
+                       for n in self.board_nodes() if n.kind != "frame"):
                 return x, y
             x, y = x + 30, y + 30
         return x, y
@@ -1312,7 +1452,7 @@ class FlowScene(QGraphicsScene):
     def _space_taken(self, x, y, w, h, margin=10) -> bool:
         return any(x < n.x + n.w + margin and n.x < x + w + margin and
                    y < n.y + n.h + margin and n.y < y + h + margin
-                   for n in self.board_nodes())
+                   for n in self.board_nodes() if n.kind != "frame")
 
     def extend_from(self, nid: int, side: str, force_new=False):
         """Clicked the "+" on a side of a box (or Ctrl+arrow key).
@@ -1398,11 +1538,55 @@ class FlowScene(QGraphicsScene):
 
     def set_size(self, key: str):
         w, h = BOX_SIZES[key]
-        self.project.update_many({i: {"w": w, "h": h} for i in self.selected_node_ids()})
+        self.project.update_many({i: {"w": w, "h": h} for i in self.selected_node_ids()
+                                  if self.project.nodes[i].kind != "frame"})
 
     def nudge(self, dx, dy):
+        ids = set(self.selected_node_ids())
+        for i in list(ids):                      # boundaries carry their contents
+            item = self.node_items.get(i)
+            if isinstance(item, FrameItem):
+                ids |= {m.node_id for m in item.members()}
         self.move_nodes({i: {"x": self.project.nodes[i].x + dx, "y": self.project.nodes[i].y + dy}
-                         for i in self.selected_node_ids()}, coalesce="nudge")
+                         for i in ids}, coalesce="nudge")
+
+    # --------------------------------------------------------- boundaries
+    FRAME_PAD = 30
+
+    def add_frame(self, at: QPointF | None = None):
+        """A boundary around the selected boxes/notes, or an empty one at the
+        mouse.  Starts with its title ready to type."""
+        ids = [i for i in self.selected_node_ids() if i in self.node_items]
+        pad = self.FRAME_PAD
+        if ids:
+            r = QRectF()
+            for i in ids:
+                r |= self.node_items[i].scene_rect()
+            x, y = snap(r.left() - pad), snap(r.top() - pad - FRAME_TITLE_H)
+            w, h = snap(r.width() + 2 * pad) + GRID, snap(r.height() + 2 * pad + FRAME_TITLE_H) + GRID
+        else:
+            if at is None:
+                at = self.views()[0].insert_point() if self.views() else QPointF(0, 0)
+            w, h = 480, 320
+            x, y = snap(at.x() - w / 2), snap(at.y() - h / 2)
+        node = self.project.add_node("frame", x, y, w=w, h=h, text="Sub-section", font_size=11)
+        self.select_ids([node.id])
+        self.start_text_edit(self.node_items[node.id])
+        return node
+
+    def frame_contents(self, frame_id: int) -> list[int]:
+        item = self.node_items.get(frame_id)
+        return [m.node_id for m in item.members()] if isinstance(item, FrameItem) else []
+
+    def section_from_frame(self, frame_id: int) -> int:
+        """Turn a boundary into a Gantt section holding the tasks inside it."""
+        from .model import strong_color
+        n = self.project.nodes[frame_id]
+        tasks = [i for i in self.frame_contents(frame_id) if self.project.nodes[i].is_task]
+        name = " ".join(n.text.split()) or "Sub-section"
+        self.project.add_section(name[:60], strong_color(n.color), node_ids=tasks)
+        self.message.emit(f"Made Gantt section “{name}” with {len(tasks)} task(s).")
+        return len(tasks)
 
 
 def _dot(*colors):
@@ -1437,17 +1621,19 @@ class SelectionFilter:
     """What a drag-selection (and Select all) is allowed to pick up."""
 
     def __init__(self):
-        self.boxes = self.notes = self.arrows = True
+        self.boxes = self.notes = self.arrows = self.frames = True
         self.color: str | None = None     # only this fill/line colour
         self.inside = False               # only items wholly inside the box
 
     def is_default(self) -> bool:
-        return self.boxes and self.notes and self.arrows and not self.color and not self.inside
+        return (self.boxes and self.notes and self.arrows and self.frames
+                and not self.color and not self.inside)
 
     def accepts(self, project, item) -> bool:
         if isinstance(item, NodeItem):
             n = project.nodes.get(item.node_id)
-            if n is None or not (self.boxes if n.kind == "box" else self.notes):
+            allowed = {"box": self.boxes, "note": self.notes, "frame": self.frames}.get(n.kind if n else "", False)
+            if n is None or not allowed:
                 return False
             return not self.color or n.color.upper() == self.color
         if isinstance(item, EdgeItem):
@@ -1478,7 +1664,8 @@ class FilterBar(QFrame):
                        "Right-click a selection to narrow it down further.")
         lay.addWidget(lab)
         self.btn = {}
-        for key, text in [("boxes", "Boxes"), ("notes", "Notes"), ("arrows", "Arrows")]:
+        for key, text in [("boxes", "Boxes"), ("notes", "Notes"), ("arrows", "Arrows"),
+                          ("frames", "Boundaries")]:
             b = QToolButton()
             b.setText(text)
             b.setCheckable(True)
@@ -1689,6 +1876,8 @@ class FlowView(QGraphicsView):
         mode = Qt.ContainsItemShape if f.inside else Qt.IntersectsItemShape
         out = set()
         for it in self.flow.items(area, mode):
+            if isinstance(it, FrameItem) and not area.contains(it.scene_rect()):
+                continue            # a boundary is only picked up when wholly inside the box
             if isinstance(it, (NodeItem, EdgeItem)) and f.accepts(self.flow.project, it):
                 out.add(it)
         return out
@@ -1762,7 +1951,15 @@ class FlowView(QGraphicsView):
         if hit is not None and isinstance(hit, NodeItem):
             similar.addSeparator()
             similar.addAction("Everything linked to this box", lambda: S.select_linked(hit.node_id))
-        if hit is not None and isinstance(hit, NodeItem):
+        if isinstance(hit, FrameItem):
+            fid = hit.node_id
+            m.addAction("Make a Gantt section from this boundary", lambda: S.section_from_frame(fid))
+            m.addAction("Select everything inside", lambda: S.select_ids([fid] + S.frame_contents(fid)))
+            m.addAction("Rename…", lambda: S.start_text_edit(hit))
+            m.addSeparator()
+        elif sel and any(isinstance(it, NodeItem) for it in sel):
+            m.addAction("Draw a boundary around the selection\tCtrl+G", lambda: S.add_frame())
+        if hit is not None and isinstance(hit, NodeItem) and not isinstance(hit, FrameItem):
             hl = m.addMenu("Highlight connections")
             nid = hit.node_id
             hl.addAction(_dot(HL_UP, HL_DOWN), "Both ways – upstream orange, downstream green",

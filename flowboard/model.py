@@ -25,6 +25,8 @@ from . import schedule, storage
 DEFAULT_BOX_COLOR = "#FFFFFF"
 DEFAULT_NOTE_COLOR = "#FFF3B0"
 DEFAULT_EDGE_COLOR = "#78889A"
+DEFAULT_FRAME_COLOR = "#E0E7FF"
+LINE_STYLES = {"solid": "Solid", "dashed": "Dashed", "dotted": "Dotted"}
 
 # Preset box sizes in board units (1 unit = 1 pixel at 100% zoom).
 BOX_SIZES = {"S": (140, 60), "M": (200, 100), "L": (260, 140), "W": (320, 80)}
@@ -66,6 +68,7 @@ class Node:
     deadline: date | None = None  # target finish date to work towards ("Due")
     show_dates: str = "default"   # dates on this box: "default" (board setting), "show", "hide"
     row: float | None = None      # hand-set Gantt row position within its section (None = automatic)
+    line: str = "solid"           # boundary border: "solid", "dashed" or "dotted"
 
     @property
     def is_task(self) -> bool:
@@ -83,6 +86,7 @@ class Edge:
     dependency: bool = True      # counts in the Gantt (False = just a drawing)
     link: str = "seq"            # "seq": target follows source; "par": may run in parallel
     lag: int = 0                 # working days; negative = overlap allowed (set by dragging)
+    line: str = "auto"           # "auto" (dashed if drawing only), "solid", "dashed", "dotted"
     points: list = field(default_factory=list)   # bends [[x, y], ...] for style "manual"
 
 
@@ -344,7 +348,8 @@ class Project(QObject):
         w, h = NOTE_SIZE if kind == "note" else BOX_SIZES.get(size, BOX_SIZES["M"])
         z = max([n.z for n in self.nodes.values()], default=0) + 1
         node = Node(id=self._new_id(), kind=kind, x=x, y=y, w=w, h=h, z=z,
-                    color=DEFAULT_NOTE_COLOR if kind == "note" else DEFAULT_BOX_COLOR,
+                    color={"note": DEFAULT_NOTE_COLOR, "frame": DEFAULT_FRAME_COLOR}.get(
+                        kind, DEFAULT_BOX_COLOR),
                     in_gantt=(kind == "box"))
         for k, v in values.items():
             setattr(node, k, v)
@@ -425,6 +430,8 @@ class Project(QObject):
         """Add an arrow src -> dst.  Returns None for self-links and duplicates."""
         if src == dst or src not in self.nodes or dst not in self.nodes:
             return None
+        if "frame" in (self.nodes[src].kind, self.nodes[dst].kind):
+            return None                      # boundaries aren't linked with arrows
         if any(e.src == src and e.dst == dst for e in self.edges.values()):
             return None
         self._checkpoint()

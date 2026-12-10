@@ -264,6 +264,8 @@ class MainWindow(QMainWindow):
         self._act(ins, "Large box", "3", lambda: S.add_node("box", "L"), board_only=True)
         self._act(ins, "Wide box", "4", lambda: S.add_node("box", "W"), board_only=True)
         self._act(ins, "&Note", "N", lambda: S.add_node("note"), board_only=True)
+        self._act(ins, "Boundary / sub-section", "Ctrl+G", lambda: S.add_frame(), board_only=True,
+                  tip="A labelled frame around the selected boxes (or an empty one at the mouse)")
         ins.addSeparator()
         self._act(ins, "Linked box &below", "Shift+B", lambda: S.add_child("down"), board_only=True)
         self._act(ins, "Linked box to the &right", "Shift+R", lambda: S.add_child("right"),

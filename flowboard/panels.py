@@ -9,10 +9,10 @@ from PySide6.QtGui import QColor, QIcon, QPixmap
 from PySide6.QtWidgets import (QCheckBox, QColorDialog, QComboBox, QDateEdit, QDialog,
                                QDialogButtonBox, QFormLayout, QGridLayout, QGroupBox,
                                QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem,
-                               QPlainTextEdit, QPushButton, QSpinBox, QStackedWidget,
+                               QPlainTextEdit, QPushButton, QScrollArea, QSpinBox, QStackedWidget,
                                QTextBrowser, QToolButton, QVBoxLayout, QWidget)
 
-from .model import BOX_SIZES, EDGE_STYLES, PALETTE, PEOPLE_COLORS, Project
+from .model import BOX_SIZES, EDGE_STYLES, LINE_STYLES, PALETTE, PEOPLE_COLORS, Project
 
 
 def swatch_icon(color: str, size=14) -> QIcon:
@@ -93,19 +93,20 @@ class PropertiesPanel(QWidget):
 
     # ------------------------------------------------------------- pages
     def _build_empty(self):
-        w = QLabel("<b>Nothing selected</b><br><br>"
-                   "<b>B</b> box · <b>1–4</b> box sizes<br><b>N</b> note<br>"
-                   "<b>A</b> arrow tool (drag box → box)<br>"
-                   "<b>L</b> link selected boxes in order<br>"
-                   "<b>Shift+B</b> add linked box below<br>"
-                   "Hover a box, click a side's <b>+</b> (or <b>Ctrl+arrow</b>) to grow the flow<br>"
-                   "<b>C</b> colour · <b>Del</b> delete<br>"
-                   "<b>Ctrl+wheel</b> zoom · <b>Space+drag</b> pan<br>"
-                   "<b>F</b> fit to screen<br><br>F1 shows every shortcut.")
+        """Quick-reference card shown when nothing is selected.
+        Keep it in step with SHORTCUTS_HTML (F1) whenever a command is added."""
+        w = QLabel(EMPTY_PANEL_HTML)
         w.setAlignment(Qt.AlignTop)
         w.setWordWrap(True)
+        w.setTextFormat(Qt.RichText)
         w.setStyleSheet("color: #4B5563;")
-        return w
+        # Scrolls rather than stretching the window when the panel is short.
+        sa = QScrollArea()
+        sa.setWidget(w)
+        sa.setWidgetResizable(True)
+        sa.setFrameShape(QScrollArea.NoFrame)
+        sa.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        return sa
 
     def _build_node(self):
         page = QWidget()
@@ -140,6 +141,32 @@ class PropertiesPanel(QWidget):
         self.size_row_widget.setLayout(size_row)
         size_row.setContentsMargins(0, 0, 0, 0)
         form.addRow("Size", self.size_row_widget)
+
+        # boundary-only controls
+        self.frame_row = QWidget()
+        fr = QVBoxLayout(self.frame_row)
+        fr.setContentsMargins(0, 0, 0, 0)
+        frl = QHBoxLayout()
+        frl.addWidget(QLabel("Border"))
+        self.frame_line = QComboBox()
+        for key, name in LINE_STYLES.items():
+            self.frame_line.addItem(name, key)
+        self.frame_line.activated.connect(lambda _: self._set_nodes(line=self.frame_line.currentData()))
+        frl.addWidget(self.frame_line, 1)
+        fr.addLayout(frl)
+        to_sec = QPushButton("Make a Gantt section from this boundary")
+        to_sec.setToolTip("Every task inside the boundary goes into a new Gantt section\n"
+                          "named after it.")
+        to_sec.clicked.connect(lambda: [self.scene.section_from_frame(i)
+                                        for i in self.scene.selected_node_ids()
+                                        if self.project.nodes[i].kind == "frame"])
+        fr.addWidget(to_sec)
+        hint = QLabel("Drag the title strip to move the boundary and everything inside it. "
+                      "Drag the corner to resize.")
+        hint.setWordWrap(True)
+        hint.setStyleSheet("color: #4B5563;")
+        fr.addWidget(hint)
+        v.addWidget(self.frame_row)
 
         self.font_spin = QSpinBox()
         self.font_spin.setRange(6, 48)
@@ -257,6 +284,12 @@ class PropertiesPanel(QWidget):
         self.edge_style.currentIndexChanged.connect(
             lambda _: self._set_edges(style=self.edge_style.currentData()))
         form.addRow("Route", self.edge_style)
+        self.edge_line = QComboBox()
+        self.edge_line.addItem("Automatic (dashed if drawing only)", "auto")
+        for key, name in LINE_STYLES.items():
+            self.edge_line.addItem(name, key)
+        self.edge_line.activated.connect(lambda _: self._set_edges(line=self.edge_line.currentData()))
+        form.addRow("Line", self.edge_line)
         edge_palette = [("Slate", "#78889A"), ("Black", "#1F2937"), ("Blue", "#2563EB"),
                         ("Green", "#16A34A"), ("Orange", "#EA580C"), ("Red", "#DC2626"),
                         ("Purple", "#7C3AED")]
@@ -358,11 +391,16 @@ class PropertiesPanel(QWidget):
 
     def _load_node(self, n):
         is_box = n.kind == "box"
-        self.node_title.setText("Box" if is_box else "Note")
+        is_frame = n.kind == "frame"
+        self.node_title.setText("Box" if is_box else "Boundary" if is_frame else "Note")
+        self.frame_row.setVisible(is_frame)
+        if is_frame:
+            self.frame_line.setCurrentIndex(max(0, self.frame_line.findData(n.line)))
         if self.text_edit.toPlainText() != n.text:
             self.text_edit.setPlainText(n.text)
         self.font_spin.setValue(n.font_size)
         self.size_row_widget.setEnabled(is_box)
+        self.size_row_widget.setVisible(not is_frame)
         self.sched_box.setVisible(is_box)
         if not is_box:
             return
@@ -419,6 +457,7 @@ class PropertiesPanel(QWidget):
         if self.edge_label.text() != e.label:
             self.edge_label.setText(e.label)
         self.edge_style.setCurrentIndex(max(0, self.edge_style.findData(e.style)))
+        self.edge_line.setCurrentIndex(max(0, self.edge_line.findData(e.line)))
         kind = e.link if e.dependency else "none"
         self.edge_link.setCurrentIndex(max(0, self.edge_link.findData(kind)))
         self.edge_overlap.setValue(max(0, -e.lag))
@@ -713,12 +752,54 @@ class SettingsDialog(QDialog):
         self.accept()
 
 
+EMPTY_PANEL_HTML = """
+<b>Nothing selected</b><br><br>
+<b>Add</b><br>
+<b>B</b> box · <b>1–4</b> box sizes · <b>N</b> note<br>
+<b>Ctrl+G</b> boundary (sub-section) around the selection<br>
+<b>Shift+B</b> / <b>Shift+R</b> linked box below / right<br>
+Hover a box, click a side's <b>+</b> (or <b>Ctrl+arrow</b>) to grow the flow<br>
+<b>Double-click</b> the board for a new box<br><br>
+<b>Arrows</b><br>
+<b>A</b> arrow tool (drag box → box)<br>
+<b>L</b> link selected boxes in order<br>
+<b>Drag an arrow</b> to hand-route it · <b>double-click</b> it to add a bend<br>
+Select an arrow to set it <b>solid, dashed or dotted</b><br><br>
+<b>Edit</b><br>
+<b>Enter / F2</b> edit text · <b>Esc</b> finish<br>
+<b>C</b> colour · <b>Del</b> delete · <b>Ctrl+D</b> duplicate<br>
+<b>Arrow keys</b> nudge (Shift for fine) · <b>] / [</b> front / back<br>
+<b>Ctrl+Z / Ctrl+Y</b> undo / redo<br><br>
+<b>Select</b><br>
+<b>Shift+click</b> add/remove · <b>drag</b> the board for a selection box<br>
+<b>Ctrl+A</b> all · <b>Ctrl+Shift+I</b> invert<br>
+<b>Right-click</b> a box → <i>Highlight connections</i> (Esc clears)<br>
+Right-click a boundary → <i>Make a Gantt section</i><br><br>
+<b>View</b><br>
+<b>Ctrl+wheel</b> zoom · <b>Ctrl+= / −</b> ±5% · <b>Ctrl+0</b> 100%<br>
+<b>Space+drag</b> pan · <b>F</b> fit to screen<br>
+<b>G</b> snap · <b>T</b> dates · <b>Shift+T</b> people on boxes<br>
+<b>Ctrl+1 / Ctrl+2</b> flowchart / Gantt<br><br>
+<b>Gantt</b><br>
+<b>Shift+drag</b> select tasks, then drag one to move them all<br>
+<b>Alt+↑ ↓</b> or drag rows to reorder<br>
+Click a link line + <b>Del</b> to delete it<br>
+<b>Ctrl+Shift+= / −</b> bigger / smaller text (<b>Ctrl+Shift+0</b> reset)<br><br>
+<b>File</b><br>
+<b>Ctrl+N / O / S</b> new / open / save · <b>Ctrl+E</b> export PDF/SVG<br>
+<b>Ctrl+Shift+N</b> new window · <b>Ctrl+W</b> close window<br>
+<b>Ctrl+Shift+P</b> people · <b>Ctrl+,</b> board settings<br><br>
+<b>F1</b> shows every shortcut.
+"""
+
+
 SHORTCUTS_HTML = """
 <h3>Flowchart</h3>
 <table cellspacing=4>
 <tr><td><b>B</b></td><td>New box (medium) at the mouse — start typing straight away</td></tr>
 <tr><td><b>1 2 3 4</b></td><td>New small / medium / large / wide box</td></tr>
 <tr><td><b>N</b></td><td>New sticky note</td></tr>
+<tr><td><b>Ctrl+G</b></td><td>Boundary (sub-section) around the selection, or an empty one at the mouse</td></tr>
 <tr><td><b>Shift+B</b></td><td>New box below the selected one, already linked</td></tr>
 <tr><td><b>Shift+R</b></td><td>New box to the right of the selected one, already linked</td></tr>
 <tr><td><b>+ on a box side</b></td><td>Hover a box and click a side's +: links to the box next to it on that side, or makes a new same-size linked box there (Shift+click always makes a new one)</td></tr>
@@ -740,6 +821,10 @@ SHORTCUTS_HTML = """
 <tr><td><b>Right-click</b></td><td>Narrow the selection, or select all similar</td></tr>
 <tr><td><b>Right-click a box → Highlight connections</b></td><td>Upstream in orange, downstream in green, everything else faded (Esc clears)</td></tr>
 <tr><td><b>Ctrl+Shift+I</b></td><td>Invert selection</td></tr>
+<tr><td><b>Ctrl+A</b></td><td>Select all (follows the selection filter)</td></tr>
+<tr><td><b>Select an arrow → Line</b></td><td>Solid, dashed or dotted (boundary borders too)</td></tr>
+<tr><td><b>Drag a boundary's title</b></td><td>Move it with everything inside; right-click it to make a Gantt section</td></tr>
+<tr><td><b>Esc</b></td><td>Clear a highlight</td></tr>
 </table>
 <h3>View</h3>
 <table cellspacing=4>
@@ -753,10 +838,14 @@ SHORTCUTS_HTML = """
 <tr><td><b>T</b></td><td>Show dates on boxes on/off (each box can override)</td></tr>
 <tr><td><b>Shift+T</b></td><td>Show people on boxes on/off</td></tr>
 <tr><td><b>Ctrl+1 / Ctrl+2</b></td><td>Flowchart page / Gantt page</td></tr>
+<tr><td><b>Ctrl+I</b></td><td>Show the properties panel</td></tr>
 </table>
 <h3>File</h3>
 <table cellspacing=4>
 <tr><td><b>Ctrl+N / Ctrl+O / Ctrl+S</b></td><td>New / Open / Save</td></tr>
+<tr><td><b>Ctrl+Shift+S</b></td><td>Save as</td></tr>
+<tr><td><b>Ctrl+Shift+P</b></td><td>People</td></tr>
+<tr><td><b>Ctrl+,</b></td><td>Board settings</td></tr>
 <tr><td><b>Ctrl+Shift+N / Ctrl+Shift+O</b></td><td>New window / Open a board in a new window</td></tr>
 <tr><td><b>Ctrl+W</b></td><td>Close this window (Ctrl+Q quits and remembers every open board)</td></tr>
 <tr><td><b>Ctrl+E</b></td><td>Export PDF or SVG</td></tr>

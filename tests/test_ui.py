@@ -736,3 +736,70 @@ def test_highlight_shared_between_pages(window, app):
     QTest.keyClick(page.chart, Qt.Key_Escape)
     assert scene.highlight is None and page.chart.highlight is None
     assert not page.hl_key.isVisibleTo(page)
+
+
+# -------------------------------------------------- boundaries and line styles
+def test_boundary_around_selection_moves_its_contents(app):
+    from PySide6.QtCore import QPointF
+    p, scene, view = _board(app)
+    a = p.add_node("box", 0, 0, "S", text="a")
+    b = p.add_node("box", 200, 100, "S", text="b")
+    out = p.add_node("box", 900, 0, "S", text="outside")
+    p.add_edge(a.id, b.id)
+    scene.select_ids([a.id, b.id])
+    f = scene.add_frame()
+    scene.finish_text_edit()
+    fr = p.nodes[f.id]
+    assert fr.kind == "frame" and not fr.is_task
+    assert set(scene.frame_contents(f.id)) == {a.id, b.id}
+    assert p.add_edge(f.id, a.id) is None                   # boundaries don't take arrows
+    # drag the boundary by its title strip: contents come along, others stay
+    item = scene.node_items[f.id]
+    grab = view.mapFromScene(QPointF(fr.x + 40, fr.y + 15))
+    drop = view.mapFromScene(QPointF(fr.x + 40 + 100, fr.y + 15 + 50))
+    QTest.mousePress(view.viewport(), Qt.LeftButton, Qt.NoModifier, grab)
+    QTest.mouseMove(view.viewport(), grab + QPoint(5, 5))
+    QTest.mouseMove(view.viewport(), drop)
+    QTest.mouseRelease(view.viewport(), Qt.LeftButton, Qt.NoModifier, drop)
+    assert (p.nodes[a.id].x, p.nodes[a.id].y) == (100, 50)
+    assert (p.nodes[b.id].x, p.nodes[b.id].y) == (300, 150)
+    assert (p.nodes[out.id].x, p.nodes[out.id].y) == (900, 0)
+    p.undo()                                                  # one undo for the whole move
+    assert (p.nodes[a.id].x, p.nodes[a.id].y) == (0, 0)
+    # inside the boundary the mouse goes through to the board / boxes
+    inside = QPointF(fr.x + fr.w / 2, fr.y + fr.h - 20)
+    assert scene.node_item_at(inside) is None or scene.node_item_at(inside).node_id != f.id
+    # Gantt section from the boundary
+    scene.section_from_frame(f.id)
+    sec = next(iter(p.sections.values()))
+    assert {n.id for n in p.nodes.values() if n.section == sec.id} == {a.id, b.id}
+    view.grab()
+
+
+def test_arrow_line_styles_and_saving(app, tmp_path):
+    from flowboard.canvas import PEN_STYLES
+    from flowboard.model import Project
+    p, scene, view = _board(app)
+    a, b = p.add_node("box", 0, 0, "S"), p.add_node("box", 300, 0, "S")
+    e = p.add_edge(a.id, b.id)
+    for style in ("dashed", "dotted", "solid", "auto"):
+        p.update_edge(e.id, line=style)
+        view.grab()
+    p.update_edge(e.id, line="dashed")
+    f = p.add_node("frame", -50, -60, w=500, h=200, text="Area", line="dotted")
+    path = str(tmp_path / "s.flow")
+    p.save(path)
+    q = Project()
+    q.open(path)
+    assert q.edges[e.id].line == "dashed" and q.nodes[f.id].line == "dotted"
+    assert q.nodes[f.id].kind == "frame" and "dashed" in PEN_STYLES
+
+
+def test_starting_a_new_text_edit_closes_the_previous_one(app):
+    p, scene, view = _board(app)
+    a, b = p.add_node("box", 0, 0, "S"), p.add_node("box", 300, 0, "S")
+    scene.start_text_edit(scene.node_items[a.id])
+    scene.start_text_edit(scene.node_items[b.id])
+    assert not scene.node_items[a.id].editing          # first editor really closed
+    scene.finish_text_edit(force=True)
+    assert not scene.node_items[b.id].editing

@@ -24,8 +24,8 @@ import os
 import shutil
 import sqlite3
 
-SCHEMA_VERSION = 6   # 2: sections, Gantt-only tasks; 3: due dates; 4: hand-routed arrows; 5: row order;
-                     # 6: parallel links and overlaps
+SCHEMA_VERSION = 7   # 2: sections, Gantt-only tasks; 3: due dates; 4: hand-routed arrows; 5: row order;
+                     # 6: parallel links and overlaps; 7: boundaries and line styles
 
 SCHEMA = """
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -36,7 +36,7 @@ CREATE TABLE people (
 );
 CREATE TABLE nodes (
     id INTEGER PRIMARY KEY,
-    kind TEXT NOT NULL,            -- 'box' or 'note'
+    kind TEXT NOT NULL,            -- 'box', 'note' or 'frame' (boundary)
     x REAL NOT NULL, y REAL NOT NULL, w REAL NOT NULL, h REAL NOT NULL,
     text TEXT NOT NULL DEFAULT '',
     color TEXT NOT NULL,
@@ -50,7 +50,8 @@ CREATE TABLE nodes (
     section_id INTEGER REFERENCES sections(id) ON DELETE SET NULL,
     deadline TEXT,                          -- ISO date the task should finish by, or NULL
     show_dates TEXT NOT NULL DEFAULT 'default', -- dates on the box: default / show / hide
-    gantt_row REAL                          -- hand-set Gantt row position, NULL = automatic
+    gantt_row REAL,                         -- hand-set Gantt row position, NULL = automatic
+    line TEXT NOT NULL DEFAULT 'solid'      -- boundary border style
 );
 CREATE TABLE sections (
     id INTEGER PRIMARY KEY,
@@ -74,15 +75,17 @@ CREATE TABLE edges (
     dependency INTEGER NOT NULL DEFAULT 1,
     points TEXT NOT NULL DEFAULT '[]',     -- JSON bend points of a hand-routed arrow
     link TEXT NOT NULL DEFAULT 'seq',      -- 'seq' = target follows source, 'par' = may run in parallel
-    lag INTEGER NOT NULL DEFAULT 0         -- working days; negative = allowed overlap
+    lag INTEGER NOT NULL DEFAULT 0,        -- working days; negative = allowed overlap
+    line TEXT NOT NULL DEFAULT 'auto'      -- 'auto', 'solid', 'dashed' or 'dotted'
 );
 """
 
 NODE_COLS = ["id", "kind", "x", "y", "w", "h", "text", "color", "font_size", "z",
              "in_gantt", "start", "duration", "progress", "on_flow", "section",
-             "deadline", "show_dates", "row"]
+             "deadline", "show_dates", "row", "line"]
 BOOL_COLS = {"in_gantt", "on_flow"}
-EDGE_COLS = ["id", "src", "dst", "label", "color", "style", "dependency", "points", "link", "lag"]
+EDGE_COLS = ["id", "src", "dst", "label", "color", "style", "dependency", "points", "link", "lag",
+             "line"]
 
 
 def save(data: dict, path: str) -> None:
@@ -151,6 +154,7 @@ def load(path: str) -> dict:
             n.setdefault("deadline", None)                 # missing before version 3
             n.setdefault("show_dates", "default")
             n["row"] = n.pop("gantt_row", None)            # missing before version 5
+            n.setdefault("line", "solid")                  # missing before version 7
             n["people"] = assign.get(n["id"], [])
             nodes.append(n)
         edges = []
@@ -160,6 +164,7 @@ def load(path: str) -> dict:
             e["points"] = json.loads(e.get("points") or "[]")   # missing before version 4
             e.setdefault("link", "seq")                         # missing before version 6
             e.setdefault("lag", 0)
+            e.setdefault("line", "auto")                        # missing before version 7
             edges.append(e)
     finally:
         con.close()

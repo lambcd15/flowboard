@@ -42,7 +42,9 @@ Clients understand a picture faster than a spreadsheet, and you need dates and p
 ### Flowchart
 - Endless, zoomable board (**Ctrl+wheel**, **Space+drag** to pan)
 - Boxes in four sizes or any size, sticky notes, nine soft colours or any colour
+- **Boundaries** (Ctrl+G): labelled, tinted frames around groups of boxes that mark sub-sections. Drag the title to move everything inside, and turn one into a Gantt section with a click.
 - Arrows that **route around boxes**. You can also **drag them by hand like PCB traces**: slide a straight run, move a bend, double-click to add one
+- **Solid, dashed or dotted** lines for any arrow or boundary border
 - **Line gaps** where arrows cross, and a clear break where an arrow passes a box it doesn't connect to
 - **+ on every side** of a box: links to the box next to it on that side, or makes a new same-size linked box there
 - **Highlight connections:** right-click a box to see what leads to it (orange) and what it leads to (green), with everything else faded
@@ -81,6 +83,27 @@ Clients understand a picture faster than a spreadsheet, and you need dates and p
 </tr>
 </table>
 
+## What's new
+
+| Date | Feature |
+|---|---|
+| 10 Dec 2026 | **Full command list in the side panel** when nothing is selected, grouped and scrollable |
+| 10 Dec 2026 | **Boundaries / sub-sections** on the flowchart (Ctrl+G): labelled frames that carry their contents when moved, can be nested, and can become Gantt sections |
+| 10 Dec 2026 | **Dashed and dotted lines** for arrows and boundary borders |
+| 8 Dec 2026 | **Shift+drag box selection** in the Gantt, and **moving several tasks together** |
+| 8 Dec 2026 | **Highlight connections in the Gantt**, shared with the flowchart |
+| 7 Dec 2026 | **Delete links from the Gantt chart**: click a link line and press Delete, or right-click it |
+| 7 Dec 2026 | **Highlight connections**: upstream in orange, downstream in green |
+| 7 Dec 2026 | **Multiple windows**: several boards open at once, all reopened at the next start |
+| 7 Dec 2026 | **Full-width Gantt table in PDF/SVG exports**: no more cut-off columns |
+| 1 Dec 2026 | Zoom buttons step 5%, and the **app icon** with a Windows shortcut script |
+| 1 Dec 2026 | **Overlaps on purpose** (purple hatch) and **parallel links** |
+| 1 Dec 2026 | **Open recent**, **Gantt text size** for presenting, **Shift-select** and the **selection filter**, **row reordering** in the Gantt |
+| 30 Nov 2026 | **Due dates** and a whole-job target date, and start/end dates shown or hidden on boxes |
+| 30 Nov 2026 | **Hand-routed arrows** (drag like PCB traces), gaps at crossings and around unrelated boxes |
+| 30 Nov 2026 | **Gantt sections**, Gantt-only tasks, build the flowchart from the Gantt, and any timeline range |
+| 30 Nov 2026 | **First version**: flowchart and Gantt with shared data, + buttons on box sides, PDF/SVG export, SQLite `.flow` files |
+
 ## Quick start
 
 ```bash
@@ -102,6 +125,7 @@ Flowboard needs **Python 3.10+**. Its only dependency is **PySide6**, which is f
 |---|---|
 | New box at the mouse (type straight away) | **B** (or **1–4** for S/M/L/Wide) |
 | Sticky note | **N** |
+| Boundary around the selection (sub-section) | **Ctrl+G** |
 | Next step below / to the right, already linked | **Shift+B** / **Shift+R** |
 | Draw arrows box → box | **A**, then drag |
 | Link the selected boxes in click order | **L** |
