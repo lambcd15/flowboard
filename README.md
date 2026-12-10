@@ -42,7 +42,7 @@ Clients understand a picture faster than a spreadsheet, and you need dates and p
 ### Flowchart
 - Endless, zoomable board (**Ctrl+wheel**, **Space+drag** to pan)
 - Boxes in four sizes or any size, sticky notes, nine soft colours or any colour
-- **Boundaries** (Ctrl+G): labelled, tinted frames around groups of boxes that mark sub-sections. Drag the title to move everything inside, and turn one into a Gantt section with a click.
+- **Boundaries** (Ctrl+G): labelled, tinted frames around groups of boxes that mark sub-sections. Drag the title to move everything inside, and turn one into a Gantt section with a click. Reshape the outline into any straight-edged shape (L-shapes, notches) by dragging and splitting its edges.
 - Arrows that **route around boxes**. You can also **drag them by hand like PCB traces**: slide a straight run, move a bend, double-click to add one
 - **Solid, dashed or dotted** lines for any arrow or boundary border
 - **Line gaps** where arrows cross, and a clear break where an arrow passes a box it doesn't connect to
@@ -87,6 +87,7 @@ Clients understand a picture faster than a spreadsheet, and you need dates and p
 
 | Date | Feature |
 |---|---|
+| 10 Dec 2026 | **Custom boundary outlines**: drag an edge to slide it, drag a corner, split an edge (middle dot or double-click) – edges stay straight |
 | 10 Dec 2026 | **Full command list in the side panel** when nothing is selected, grouped and scrollable |
 | 10 Dec 2026 | **Boundaries / sub-sections** on the flowchart (Ctrl+G): labelled frames that carry their contents when moved, can be nested, and can become Gantt sections |
 | 10 Dec 2026 | **Dashed and dotted lines** for arrows and boundary borders |

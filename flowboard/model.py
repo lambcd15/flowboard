@@ -69,6 +69,9 @@ class Node:
     show_dates: str = "default"   # dates on this box: "default" (board setting), "show", "hide"
     row: float | None = None      # hand-set Gantt row position within its section (None = automatic)
     line: str = "solid"           # boundary border: "solid", "dashed" or "dotted"
+    # Boundary outline: corners [[x, y], ...] relative to (x, y), straight
+    # edges between them.  Empty = a plain (rounded) rectangle of w x h.
+    outline: list = field(default_factory=list)
 
     @property
     def is_task(self) -> bool:
@@ -160,6 +163,7 @@ def _node_from_dict(d: dict) -> Node:
     d["start"] = date.fromisoformat(d["start"]) if d.get("start") else None
     d["deadline"] = date.fromisoformat(d["deadline"]) if d.get("deadline") else None
     d["people"] = list(d.get("people", []))
+    d["outline"] = [list(p) for p in d.get("outline", [])]
     return Node(**d)
 
 
@@ -401,6 +405,8 @@ class Project(QObject):
             return max(MIN_H, float(value))
         if key == "people":
             return sorted(set(value))
+        if key == "outline":
+            return [[float(x), float(y)] for x, y in value]
         return value
 
     def delete(self, node_ids=(), edge_ids=()):

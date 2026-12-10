@@ -403,43 +403,143 @@ FRAME_EDGE = 8         # width of the grabbable border of a boundary
 PEN_STYLES = {"solid": Qt.SolidLine, "dashed": Qt.DashLine, "dotted": Qt.DotLine}
 
 
+FRAME_GRAB = 7         # how close (px) to a boundary edge counts as grabbing it
+FRAME_CORNER = 5       # half-size of a corner handle
+FRAME_ALIGN = 8        # a dragged corner snaps level with its neighbours within this
+
+
+def _seg_dist(p: QPointF, a: QPointF, b: QPointF) -> tuple[float, QPointF]:
+    """Distance from p to the segment a-b, and the nearest point on it."""
+    dx, dy = b.x() - a.x(), b.y() - a.y()
+    L2 = dx * dx + dy * dy
+    t = 0.0 if L2 == 0 else max(0.0, min(1.0, ((p.x() - a.x()) * dx + (p.y() - a.y()) * dy) / L2))
+    q = QPointF(a.x() + t * dx, a.y() + t * dy)
+    return math.hypot(p.x() - q.x(), p.y() - q.y()), q
+
+
 class FrameItem(NodeItem):
     """A boundary: a labelled, tinted frame drawn behind boxes to mark a
     sub-section of the flow.
 
-    Grab it by the title strip or border to move it; everything wholly
-    inside comes along.  The inside is "see-through" for the mouse, so you
-    can still click boxes, double-click to add one, or drag-select in it.
+    * Drag the title strip to move it; everything wholly inside comes along.
+    * Its outline is reshaped like a hand-routed arrow: drag an edge to slide
+      it, drag a corner to move it, drag the dot in the middle of an edge (or
+      double-click the edge) to split it into two, double-click a corner to
+      remove it.  Edges always stay straight.
+    * The inside is "see-through" for the mouse, so you can still click
+      boxes, double-click to add one, or drag-select in it.
+
+    A boundary with no custom outline is a plain rounded rectangle of w x h;
+    the first reshape turns it into corners stored in Node.outline.
     """
 
     def __init__(self, flow, node_id):
         self._members: list[NodeItem] = []
         self._last = None
+        self._live: list[QPointF] | None = None   # outline while it's being reshaped
+        self._reshape = None                      # what is being dragged: dict or None
         super().__init__(flow, node_id)
 
     def sync(self):
+        self.prepareGeometryChange()
         super().sync()
         # bigger boundaries sit underneath smaller ones, all below arrows
         self.setZValue(-3_000_000 - (self.w * self.h) / 1000.0)
 
+    # ---------------------------------------------------------- geometry
+    def custom(self) -> bool:
+        n = self.flow.project.nodes.get(self.node_id)
+        return self._live is not None or bool(n and len(n.outline) >= 3)
+
+    def corners(self) -> list[QPointF]:
+        """Outline corners in item coordinates (clockwise from top-left for a plain one)."""
+        if self._live is not None:
+            return self._live
+        n = self.flow.project.nodes.get(self.node_id)
+        if n and len(n.outline) >= 3:
+            return [QPointF(x, y) for x, y in n.outline]
+        return [QPointF(0, 0), QPointF(self.w, 0), QPointF(self.w, self.h), QPointF(0, self.h)]
+
+    def outline_path(self) -> QPainterPath:
+        p = QPainterPath()
+        if self.custom():
+            p.addPolygon(QPolygonF(self.corners()))
+            p.closeSubpath()
+        else:
+            p.addRoundedRect(self.rect(), 12, 12)
+        return p
+
+    def _bbox(self) -> QRectF:
+        return QPolygonF(self.corners()).boundingRect()
+
+    def title_rect(self) -> QRectF:
+        b = self._bbox()
+        return QRectF(b.left(), b.top(), b.width(), FRAME_TITLE_H)
+
+    def title_path(self) -> QPainterPath:
+        """The part of the title strip that lies inside the outline."""
+        strip = QPainterPath()
+        strip.addRect(self.title_rect())
+        return strip.intersected(self.outline_path())
+
+    def title_text_rect(self) -> QRectF:
+        return self.title_path().boundingRect()
+
+    def _mids(self) -> list[QPointF]:
+        """Split handles: the middle of every edge long enough to split."""
+        c = self.corners()
+        out = []
+        for i in range(len(c)):
+            a, b = c[i], c[(i + 1) % len(c)]
+            out.append((a + b) / 2 if QLineF(a, b).length() > 4 * FRAME_CORNER + 16 else None)
+        return out
+
     def boundingRect(self) -> QRectF:
-        return QRectF(-4, -4, self.w + HANDLE + 8, self.h + HANDLE + 8)
+        return self._bbox().adjusted(-FRAME_GRAB - 4, -FRAME_GRAB - 4, FRAME_GRAB + 4, FRAME_GRAB + 4)
 
     def shape(self) -> QPainterPath:
-        p = QPainterPath()
-        p.addRoundedRect(self.rect(), 12, 12)
-        inner = QPainterPath()
-        inner.addRect(self.rect().adjusted(FRAME_EDGE, FRAME_TITLE_H, -FRAME_EDGE, -FRAME_EDGE))
-        p = p.subtracted(inner)
-        p.addRect(self._handle_rect())
+        # only the border band and the title strip catch the mouse
+        st = QPainterPathStroker()
+        st.setWidth(2 * FRAME_GRAB)
+        p = st.createStroke(self.outline_path()).united(self.title_path())
+        if self.isSelected():
+            # united, not added: an added rect over the border would cut a hole in it
+            handles = QPainterPath()
+            handles.setFillRule(Qt.WindingFill)
+            for c in self.corners():
+                handles.addRect(QRectF(c.x() - FRAME_CORNER - 2, c.y() - FRAME_CORNER - 2,
+                                       2 * FRAME_CORNER + 4, 2 * FRAME_CORNER + 4))
+            p = p.united(handles)
         return p
 
     def _show_sides(self) -> bool:
         return False
 
-    def title_rect(self) -> QRectF:
-        return QRectF(0, 0, self.w, FRAME_TITLE_H)
+    def _on_handle(self, pos: QPointF) -> bool:
+        return False            # no resize corner: the outline itself is the handle
 
+    def hit(self, pos: QPointF):
+        """("corner", i) / ("split", i) / ("edge", i) / ("title", None) / None."""
+        c = self.corners()
+        if self.isSelected():
+            for i, q in enumerate(c):
+                if abs(pos.x() - q.x()) <= FRAME_CORNER + 2 and abs(pos.y() - q.y()) <= FRAME_CORNER + 2:
+                    return "corner", i
+            for i, m in enumerate(self._mids()):
+                if m is not None and QLineF(pos, m).length() <= FRAME_CORNER + 1:
+                    return "split", i
+        best = None
+        for i in range(len(c)):
+            d, _ = _seg_dist(pos, c[i], c[(i + 1) % len(c)])
+            if d <= FRAME_GRAB and (best is None or d < best[0]):
+                best = (d, i)
+        if best:
+            return "edge", best[1]
+        if self.title_path().contains(pos):
+            return "title", None
+        return None
+
+    # ------------------------------------------------------------ paint
     def paint(self, p: QPainter, option, widget=None):
         n = self.flow.project.nodes.get(self.node_id)
         if n is None:
@@ -454,65 +554,202 @@ class FrameItem(NodeItem):
         strip = QColor(base)
         strip.setAlpha(170 if pastel else 70)
         border = base.darker(150 if pastel else 110)
-        r = self.rect()
+        path = self.outline_path()
         p.setRenderHint(QPainter.Antialiasing)
         p.setPen(Qt.NoPen)
         p.setBrush(body)
-        p.drawRoundedRect(r, 12, 12)
-        # title strip (rounded at the top only)
-        clip = QPainterPath()
-        clip.addRoundedRect(r, 12, 12)
-        p.save()
-        p.setClipPath(clip)
-        p.fillRect(self.title_rect(), strip)
-        p.restore()
+        p.drawPath(path)
+        p.setBrush(strip)
+        p.drawPath(self.title_path())
         pen = QPen(SELECT if selected else border, 2.4 if selected else 1.6,
-                   PEN_STYLES.get(n.line, Qt.SolidLine))
+                   PEN_STYLES.get(n.line, Qt.SolidLine), Qt.FlatCap, Qt.MiterJoin)
         p.setPen(pen)
         p.setBrush(Qt.NoBrush)
-        p.drawRoundedRect(r.adjusted(0.8, 0.8, -0.8, -0.8), 12, 12)
-        if not self.editing:
+        p.drawPath(path)
+        tr = self.title_text_rect()
+        if not self.editing and tr.width() > 24:
             f = px_font(n.font_size + 2, bold=True)
             p.setFont(f)
             p.setPen(TEXT_DARK if pastel else border.darker(120))
             fm = QFontMetricsF(f)
             title = n.text or "Boundary"
-            p.drawText(self.title_rect().adjusted(12, 0, -12, 0), Qt.AlignVCenter | Qt.AlignLeft,
-                       fm.elidedText(" ".join(title.split()), Qt.ElideRight, r.width() - 24))
-        if selected:
+            p.drawText(tr.adjusted(12, 0, -12, 0), Qt.AlignVCenter | Qt.AlignLeft,
+                       fm.elidedText(" ".join(title.split()), Qt.ElideRight, tr.width() - 24))
+        if selected:                             # corner handles and split dots
+            p.setOpacity(1.0)
             p.setPen(QPen(QColor("white"), 1.5))
             p.setBrush(SELECT)
-            p.drawRect(self._handle_rect())
+            for c in self.corners():
+                p.drawRect(QRectF(c.x() - FRAME_CORNER, c.y() - FRAME_CORNER,
+                                  2 * FRAME_CORNER, 2 * FRAME_CORNER))
+            p.setPen(QPen(SELECT, 1.5))
+            p.setBrush(QColor("white"))
+            for m in self._mids():
+                if m is not None:
+                    p.drawEllipse(m, FRAME_CORNER - 0.5, FRAME_CORNER - 0.5)
 
     def cursor_at(self, pos: QPointF):
-        if self._on_handle(pos):
-            return Qt.SizeFDiagCursor
-        if self.title_rect().contains(pos):
+        h = self.hit(pos)
+        if h is None:
+            return Qt.ArrowCursor
+        kind, i = h
+        if kind == "corner":
+            return Qt.CrossCursor
+        if kind == "split":
+            return Qt.PointingHandCursor
+        if kind == "edge":
+            c = self.corners()
+            a, b = c[i], c[(i + 1) % len(c)]
+            if abs(a.y() - b.y()) < 1:
+                return Qt.SizeVerCursor
+            if abs(a.x() - b.x()) < 1:
+                return Qt.SizeHorCursor
             return Qt.SizeAllCursor
-        return Qt.ArrowCursor
+        return Qt.SizeAllCursor                  # title strip: move
 
+    # ------------------------------------------------------- membership
     def members(self) -> list[NodeItem]:
         """Everything wholly inside this boundary (boxes, notes, smaller boundaries)."""
-        r = self.scene_rect().adjusted(-1, -1, 1, 1)
-        return [it for nid, it in self.flow.node_items.items()
-                if it is not self and r.contains(it.scene_rect())]
+        if not self.custom():
+            r = self.scene_rect().adjusted(-1, -1, 1, 1)
+            return [it for nid, it in self.flow.node_items.items()
+                    if it is not self and r.contains(it.scene_rect())]
+        area = self.mapToScene(self.outline_path())
+        out = []
+        for it in self.flow.node_items.values():
+            if it is self:
+                continue
+            if isinstance(it, FrameItem):
+                inside = area.contains(it.mapToScene(it.outline_path()))
+            else:
+                inside = area.contains(it.scene_rect().adjusted(1, 1, -1, -1))
+            if inside:
+                out.append(it)
+        return out
+
+    # ------------------------------------------------------------ mouse
+    def _snap_pt(self, pos: QPointF) -> QPointF:
+        if not self.flow.project.settings.snap:
+            return QPointF(pos)
+        sp = self.pos() + pos
+        return QPointF(snap(sp.x()), snap(sp.y())) - self.pos()
 
     def mousePressEvent(self, e):
-        if e.button() == Qt.LeftButton and not self._on_handle(e.pos()):
+        h = self.hit(e.pos()) if e.button() == Qt.LeftButton else None
+        if h and h[0] in ("corner", "split", "edge"):
+            if not self.isSelected():
+                if not e.modifiers() & Qt.ShiftModifier:
+                    self.scene().clearSelection()
+                self.setSelected(True)
+            kind, i = h
+            pts = [QPointF(q) for q in self.corners()]
+            if kind == "split":                   # a new corner in the middle, dragged at once
+                pts.insert(i + 1, (pts[i] + pts[(i + 1) % len(pts)]) / 2)
+                kind, i = "corner", i + 1
+            self.prepareGeometryChange()
+            self._live = pts
+            self._reshape = {"kind": kind, "i": i, "start": QPointF(e.pos()),
+                             "orig": [QPointF(q) for q in pts]}
+            e.accept()
+            self.update()
+            return
+        if e.button() == Qt.LeftButton:
             # selected members are moved by Qt itself; take the rest along
             self._members = [m for m in self.members() if not m.isSelected()]
             self._last = self.pos()
         super().mousePressEvent(e)
 
+    def mouseMoveEvent(self, e):
+        r = self._reshape
+        if r is None:
+            super().mouseMoveEvent(e)
+            return
+        orig, i = r["orig"], r["i"]
+        n = len(orig)
+        pts = [QPointF(q) for q in orig]
+        if r["kind"] == "corner":
+            q = self._snap_pt(e.pos())
+            for nb in (orig[i - 1], orig[(i + 1) % n]):   # line up with neighbours
+                if abs(q.x() - nb.x()) < FRAME_ALIGN:
+                    q.setX(nb.x())
+                if abs(q.y() - nb.y()) < FRAME_ALIGN:
+                    q.setY(nb.y())
+            pts[i] = q
+        else:                                    # slide the edge along its normal
+            a, b = orig[i], orig[(i + 1) % n]
+            d = e.pos() - r["start"]
+            ex, ey = b.x() - a.x(), b.y() - a.y()
+            L = math.hypot(ex, ey) or 1.0
+            nx, ny = -ey / L, ex / L
+            k = d.x() * nx + d.y() * ny
+            move = QPointF(nx * k, ny * k)
+            if self.flow.project.settings.snap:  # keep level edges on the grid
+                if abs(ey) < 1:
+                    move.setY(self._snap_pt(QPointF(0, a.y() + move.y())).y() - a.y())
+                elif abs(ex) < 1:
+                    move.setX(self._snap_pt(QPointF(a.x() + move.x(), 0)).x() - a.x())
+            pts[i] = a + move
+            pts[(i + 1) % n] = b + move
+        self.prepareGeometryChange()
+        self._live = pts
+        self.update()
+
     def mouseReleaseEvent(self, e):
+        if self._reshape is not None:
+            self._reshape = None
+            self.commit_outline(self._live)
+            return
         super().mouseReleaseEvent(e)
         self._members, self._last = [], None
 
     def mouseDoubleClickEvent(self, e):
-        if self.title_rect().contains(e.pos()):
+        h = self.hit(e.pos())
+        kind = h[0] if h else None
+        c = [QPointF(q) for q in self.corners()]
+        if kind == "corner" and len(c) > 3:      # remove a corner
+            del c[h[1]]
+            self.commit_outline(c)
+        elif kind == "edge":                     # split the edge where clicked
+            i = h[1]
+            _, q = _seg_dist(e.pos(), c[i], c[(i + 1) % len(c)])
+            c.insert(i + 1, self._snap_pt(q) if self.flow.project.settings.snap else q)
+            self.commit_outline(c)
+        elif self.title_path().contains(e.pos()):
             self.flow.start_text_edit(self)
 
+    def commit_outline(self, pts):
+        """Save a new outline (item coordinates) as one undo step."""
+        self.prepareGeometryChange()
+        self._live = None
+        if not pts:
+            self.update()
+            return
+        clean = []
+        for q in pts:                             # drop corners dragged onto each other
+            if not clean or QLineF(q, clean[-1]).length() > 1:
+                clean.append(q)
+        if len(clean) > 1 and QLineF(clean[0], clean[-1]).length() <= 1:
+            clean.pop()
+        poly = QPolygonF(clean)
+        b = poly.boundingRect()
+        area = abs(sum(clean[k].x() * clean[(k + 1) % len(clean)].y()
+                       - clean[(k + 1) % len(clean)].x() * clean[k].y()
+                       for k in range(len(clean)))) / 2 if len(clean) >= 3 else 0
+        if len(clean) < 3 or area < MIN_W * MIN_H / 2:
+            self.flow.message.emit("That would make the boundary too small to keep.")
+            self.update()
+            return
+        x, y = self.pos().x() + b.left(), self.pos().y() + b.top()
+        rel = [[round(q.x() - b.left(), 2), round(q.y() - b.top(), 2)] for q in clean]
+        plain = (len(rel) == 4 and {tuple(c) for c in rel}
+                 == {(0, 0), (b.width(), 0), (b.width(), b.height()), (0, b.height())})
+        self.flow.project.update_node(self.node_id, x=x, y=y, w=b.width(), h=b.height(),
+                                      outline=[] if plain else rel)
+        self.update()
+
     def itemChange(self, change, value):
+        if change == QGraphicsItem.ItemSelectedChange:
+            self.prepareGeometryChange()          # corner handles join / leave the shape
         result = super().itemChange(change, value)
         if change == QGraphicsItem.ItemPositionHasChanged and self._last is not None:
             delta = self.pos() - self._last
@@ -846,13 +1083,17 @@ class InlineEditor(QGraphicsTextItem):
         opt.setAlignment(Qt.AlignLeft if n.kind in ("note", "frame") else Qt.AlignHCenter)
         opt.setWrapMode(QTextOption.WrapAtWordBoundaryOrAnywhere)
         self.document().setDefaultTextOption(opt)
-        self.setTextWidth(max(20, target.w - (34 if n.kind == "note" else 20)))
+        if n.kind == "frame":
+            self.setTextWidth(max(60, target.title_text_rect().width() - 20))
+        else:
+            self.setTextWidth(max(20, target.w - (34 if n.kind == "note" else 20)))
         self.document().contentsChanged.connect(self._place)
         self._place()
 
     def _place(self):
         if self.target.node.kind == "frame":
-            self.setPos(8, 4)
+            tl = self.target.title_text_rect().topLeft()
+            self.setPos(tl.x() + 8, tl.y() + 4)
             return
         if self.target.node.kind == "note":
             self.setPos(8, 4)
@@ -1518,7 +1759,8 @@ class FlowScene(QGraphicsScene):
                 copy = self.project.add_node(n.kind, n.x + 30, n.y + 30, w=n.w, h=n.h,
                                              text=n.text, color=n.color, font_size=n.font_size,
                                              in_gantt=n.in_gantt, duration=n.duration,
-                                             people=list(n.people))
+                                             people=list(n.people), line=n.line,
+                                             outline=[list(q) for q in n.outline])
                 mapping[nid] = copy.id
             for e in list(self.project.edges.values()):
                 if e.src in mapping and e.dst in mapping:
@@ -1573,6 +1815,11 @@ class FlowScene(QGraphicsScene):
         self.select_ids([node.id])
         self.start_text_edit(self.node_items[node.id])
         return node
+
+    def reset_frame_outline(self, frame_id: int):
+        """Back to a plain rectangle around the current shape."""
+        if frame_id in self.project.nodes:
+            self.project.update_node(frame_id, outline=[])
 
     def frame_contents(self, frame_id: int) -> list[int]:
         item = self.node_items.get(frame_id)
@@ -1956,6 +2203,8 @@ class FlowView(QGraphicsView):
             m.addAction("Make a Gantt section from this boundary", lambda: S.section_from_frame(fid))
             m.addAction("Select everything inside", lambda: S.select_ids([fid] + S.frame_contents(fid)))
             m.addAction("Rename…", lambda: S.start_text_edit(hit))
+            if hit.custom():
+                m.addAction("Reset outline to a rectangle", lambda: S.reset_frame_outline(fid))
             m.addSeparator()
         elif sel and any(isinstance(it, NodeItem) for it in sel):
             m.addAction("Draw a boundary around the selection\tCtrl+G", lambda: S.add_frame())

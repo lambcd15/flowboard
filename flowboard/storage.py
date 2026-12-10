@@ -24,8 +24,9 @@ import os
 import shutil
 import sqlite3
 
-SCHEMA_VERSION = 7   # 2: sections, Gantt-only tasks; 3: due dates; 4: hand-routed arrows; 5: row order;
-                     # 6: parallel links and overlaps; 7: boundaries and line styles
+SCHEMA_VERSION = 8   # 2: sections, Gantt-only tasks; 3: due dates; 4: hand-routed arrows; 5: row order;
+                     # 6: parallel links and overlaps; 7: boundaries and line styles;
+                     # 8: custom boundary outlines
 
 SCHEMA = """
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -51,7 +52,8 @@ CREATE TABLE nodes (
     deadline TEXT,                          -- ISO date the task should finish by, or NULL
     show_dates TEXT NOT NULL DEFAULT 'default', -- dates on the box: default / show / hide
     gantt_row REAL,                         -- hand-set Gantt row position, NULL = automatic
-    line TEXT NOT NULL DEFAULT 'solid'      -- boundary border style
+    line TEXT NOT NULL DEFAULT 'solid',     -- boundary border style
+    outline TEXT NOT NULL DEFAULT '[]'      -- JSON corners of a custom boundary shape
 );
 CREATE TABLE sections (
     id INTEGER PRIMARY KEY,
@@ -82,7 +84,7 @@ CREATE TABLE edges (
 
 NODE_COLS = ["id", "kind", "x", "y", "w", "h", "text", "color", "font_size", "z",
              "in_gantt", "start", "duration", "progress", "on_flow", "section",
-             "deadline", "show_dates", "row", "line"]
+             "deadline", "show_dates", "row", "line", "outline"]
 BOOL_COLS = {"in_gantt", "on_flow"}
 EDGE_COLS = ["id", "src", "dst", "label", "color", "style", "dependency", "points", "link", "lag",
              "line"]
@@ -107,7 +109,8 @@ def save(data: dict, path: str) -> None:
                          for s in data.get("sections", [])])
         for n in data["nodes"]:
             con.execute(f"INSERT INTO nodes VALUES ({','.join('?' * len(NODE_COLS))})",
-                        [int(n[c]) if c in BOOL_COLS else n[c] for c in NODE_COLS])
+                        [int(n[c]) if c in BOOL_COLS else json.dumps(n[c]) if c == "outline"
+                         else n[c] for c in NODE_COLS])
             con.executemany("INSERT INTO node_people VALUES (?, ?)",
                             [(n["id"], pid) for pid in n["people"]])
         con.executemany(f"INSERT INTO edges VALUES ({','.join('?' * len(EDGE_COLS))})",
@@ -155,6 +158,7 @@ def load(path: str) -> dict:
             n.setdefault("show_dates", "default")
             n["row"] = n.pop("gantt_row", None)            # missing before version 5
             n.setdefault("line", "solid")                  # missing before version 7
+            n["outline"] = json.loads(n.get("outline") or "[]")   # missing before version 8
             n["people"] = assign.get(n["id"], [])
             nodes.append(n)
         edges = []

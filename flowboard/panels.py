@@ -161,8 +161,16 @@ class PropertiesPanel(QWidget):
                                         for i in self.scene.selected_node_ids()
                                         if self.project.nodes[i].kind == "frame"])
         fr.addWidget(to_sec)
-        hint = QLabel("Drag the title strip to move the boundary and everything inside it. "
-                      "Drag the corner to resize.")
+        reset = QPushButton("Reset outline to a rectangle")
+        reset.setToolTip("Undo any custom shape: back to a plain rectangle around it.")
+        reset.clicked.connect(lambda: [self.scene.reset_frame_outline(i)
+                                       for i in self.scene.selected_node_ids()
+                                       if self.project.nodes[i].kind == "frame"])
+        fr.addWidget(reset)
+        hint = QLabel("Drag the <b>title strip</b> to move the boundary and everything inside it.<br>"
+                      "Shape it like an arrow: drag an <b>edge</b> to slide it, drag a "
+                      "<b>corner</b> to move it, drag an edge's <b>middle dot</b> (or "
+                      "double-click the edge) to split it, double-click a corner to remove it.")
         hint.setWordWrap(True)
         hint.setStyleSheet("color: #4B5563;")
         fr.addWidget(hint)
@@ -774,7 +782,8 @@ Select an arrow to set it <b>solid, dashed or dotted</b><br><br>
 <b>Shift+click</b> add/remove · <b>drag</b> the board for a selection box<br>
 <b>Ctrl+A</b> all · <b>Ctrl+Shift+I</b> invert<br>
 <b>Right-click</b> a box → <i>Highlight connections</i> (Esc clears)<br>
-Right-click a boundary → <i>Make a Gantt section</i><br><br>
+Right-click a boundary → <i>Make a Gantt section</i><br>
+Boundary outline: drag an <b>edge</b> or <b>corner</b>; drag an edge's <b>middle dot</b> or <b>double-click</b> it to split<br><br>
 <b>View</b><br>
 <b>Ctrl+wheel</b> zoom · <b>Ctrl+= / −</b> ±5% · <b>Ctrl+0</b> 100%<br>
 <b>Space+drag</b> pan · <b>F</b> fit to screen<br>
@@ -824,6 +833,7 @@ SHORTCUTS_HTML = """
 <tr><td><b>Ctrl+A</b></td><td>Select all (follows the selection filter)</td></tr>
 <tr><td><b>Select an arrow → Line</b></td><td>Solid, dashed or dotted (boundary borders too)</td></tr>
 <tr><td><b>Drag a boundary's title</b></td><td>Move it with everything inside; right-click it to make a Gantt section</td></tr>
+<tr><td><b>Drag a boundary's edge / corner</b></td><td>Reshape it (edges stay straight): drag an edge's middle dot or double-click an edge to split it into two, double-click a corner to remove it</td></tr>
 <tr><td><b>Esc</b></td><td>Clear a highlight</td></tr>
 </table>
 <h3>View</h3>

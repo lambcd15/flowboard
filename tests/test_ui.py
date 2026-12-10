@@ -803,3 +803,68 @@ def test_starting_a_new_text_edit_closes_the_previous_one(app):
     assert not scene.node_items[a.id].editing          # first editor really closed
     scene.finish_text_edit(force=True)
     assert not scene.node_items[b.id].editing
+
+
+def test_reshape_a_boundary_by_dragging_and_splitting_edges(app):
+    """Boundary outlines are reshaped like arrows: split an edge, slide an edge,
+    move a corner.  Edges stay straight, it saves, and undo puts it back."""
+    import os, tempfile
+    from PySide6.QtCore import QPointF
+    from flowboard import storage
+    from flowboard.model import Project
+    p, scene, view = _board(app)
+    inner = p.add_node("box", 60, 100, "S", text="inside")
+    right = p.add_node("box", 330, 220, "S", text="bottom right")
+    f = p.add_node("frame", 0, 0, w=480, h=320, text="Area")
+    item = scene.node_items[f.id]
+    scene.select_ids([f.id])
+    app.processEvents()
+    assert not item.custom() and len(item.corners()) == 4
+
+    def drag(a, b):
+        va, vb = view.mapFromScene(a), view.mapFromScene(b)
+        QTest.mousePress(view.viewport(), Qt.LeftButton, Qt.NoModifier, va)
+        QTest.mouseMove(view.viewport(), va + QPoint(3, 3))
+        QTest.mouseMove(view.viewport(), vb)
+        QTest.mouseRelease(view.viewport(), Qt.LeftButton, Qt.NoModifier, vb)
+        app.processEvents()
+
+    # drag the right edge's middle dot left: splits it into two edges with a new corner
+    drag(QPointF(480, 160), QPointF(300, 160))
+    fr = p.nodes[f.id]
+    assert len(fr.outline) == 5 and [300.0, 160.0] in fr.outline
+    # undo goes back to the plain rectangle
+    p.undo()
+    item = scene.node_items[f.id]                  # undo rebuilds the board items
+    assert p.nodes[f.id].outline == [] and not item.custom()
+    # cut the bottom-right corner out (an L shape): split bottom and right edges,
+    # then drag the new corners in
+    item.commit_outline([QPointF(0, 0), QPointF(480, 0), QPointF(480, 160), QPointF(300, 160),
+                         QPointF(300, 320), QPointF(0, 320)])
+    fr = p.nodes[f.id]
+    assert len(fr.outline) == 6 and (fr.w, fr.h) == (480, 320)
+    members = set(scene.frame_contents(f.id))
+    assert inner.id in members and right.id not in members       # the cut-out isn't inside
+    # slide the lower right-hand edge (x=300) out to x=400: stays vertical
+    scene.select_ids([f.id])
+    drag(QPointF(300, 250), QPointF(400, 250))
+    xs = sorted({c[0] for c in p.nodes[f.id].outline})
+    assert xs == [0, 400, 480]
+    # dragging the title still moves the boundary with what's inside it
+    drag(QPointF(100, 15), QPointF(140, 55))
+    assert (p.nodes[f.id].x, p.nodes[f.id].y) == (40, 40)
+    assert (p.nodes[inner.id].x, p.nodes[inner.id].y) == (100, 140)
+    # saved and loaded intact
+    path = os.path.join(tempfile.mkdtemp(), "shape.flow")
+    p.save(path)
+    q = Project()
+    q.open(path)
+    assert q.nodes[f.id].outline == p.nodes[f.id].outline
+    # double-click a corner removes it; reset goes back to a rectangle
+    n_before = len(p.nodes[f.id].outline)
+    corner = QPointF(p.nodes[f.id].x + 480, p.nodes[f.id].y + 160)
+    QTest.mouseDClick(view.viewport(), Qt.LeftButton, Qt.NoModifier, view.mapFromScene(corner))
+    app.processEvents()
+    assert len(p.nodes[f.id].outline) in (0, n_before - 1)
+    scene.reset_frame_outline(f.id)
+    assert p.nodes[f.id].outline == []
