@@ -32,7 +32,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QColorDialog, QComb
                                QPushButton, QScrollArea, QSizePolicy, QSpinBox, QSplitter,
                                QStyledItemDelegate, QTableView, QToolTip, QVBoxLayout, QWidget)
 
-from .canvas import HL_DIM, HL_DOWN, HL_ORIGIN, HL_UP, highlight_role, px_font
+from .canvas import HL_DIM, HL_DOWN, HL_IN, HL_ORIGIN, HL_UP, highlight_role, px_font
 from .model import Project
 from .panels import PeopleDialog, PeoplePicker, from_qdate, swatch_icon, to_qdate
 
@@ -305,7 +305,7 @@ class GanttPainter:
             y = HEADER_H + r * ROW_H
             role = highlight_role(hl, "n", rid) if kind == "t" else None
             if role:
-                band = QColor({"origin": HL_ORIGIN, "up": HL_UP}.get(role, HL_DOWN))
+                band = QColor({"origin": HL_ORIGIN, "up": HL_UP, "inside": HL_IN}.get(role, HL_DOWN))
                 band.setAlpha(38)
                 p.fillRect(QRectF(0, y, total_w, ROW_H), band)
             if kind == "s":
@@ -534,6 +534,15 @@ class GanttPainter:
         if not hl:
             return None
         o = hl["origin"]
+        inside = hl.get("inside", set())
+        if s in inside and d in inside:
+            return HL_IN
+        if hl.get("frame"):                    # links crossing a highlighted boundary
+            if s in inside and d in hl["down"]:
+                return HL_DOWN
+            if d in inside and s in hl["up"]:
+                return HL_UP
+            return "dim"
         if d in hl["down"] and (s == o or s in hl["down"]):
             return HL_DOWN
         if s in hl["up"] and (d == o or d in hl["up"]):
@@ -575,7 +584,7 @@ class GanttPainter:
                 p.fillRect(QRectF(0, y, nw, ROW_H), band)
             hr = highlight_role(hl, "n", rid) if kind == "t" else None
             if hr:
-                band = QColor({"origin": HL_ORIGIN, "up": HL_UP}.get(hr, HL_DOWN))
+                band = QColor({"origin": HL_ORIGIN, "up": HL_UP, "inside": HL_IN}.get(hr, HL_DOWN))
                 band.setAlpha(38)
                 p.fillRect(QRectF(0, y, nw, ROW_H), band)
             x = 0.0
@@ -1160,7 +1169,7 @@ class GanttTableModel(QAbstractTableModel):
         if self.highlight and role in (Qt.BackgroundRole, Qt.ForegroundRole):
             hr = highlight_role(self.highlight, "n", rid)
             if role == Qt.BackgroundRole and hr:
-                band = QColor({"origin": HL_ORIGIN, "up": HL_UP}.get(hr, HL_DOWN))
+                band = QColor({"origin": HL_ORIGIN, "up": HL_UP, "inside": HL_IN}.get(hr, HL_DOWN))
                 band.setAlpha(45)
                 return band
             if role == Qt.ForegroundRole and hr is None:
@@ -1808,8 +1817,10 @@ class GanttPage(QWidget):
         self.chart.update()
         self.table.viewport().update()
         if h:
-            parts = [f"<span style='color:{HL_ORIGIN.name()}'>●</span> "
-                     f"#{h['origin']} {one_line(self.project.nodes[h['origin']].text)[:30]}"
+            dot = HL_IN if h.get("frame") else HL_ORIGIN
+            parts = [f"<span style='color:{dot.name()}'>●</span> "
+                     + ("inside " if h.get("frame") else f"#{h['origin']} ")
+                     + one_line(self.project.nodes[h['origin']].text)[:30]
                      if h["origin"] in self.project.nodes else ""]
             if h["up"]:
                 parts.append(f"<span style='color:{HL_UP.name()}'>●</span> upstream {len(h['up'])}")

@@ -868,3 +868,192 @@ def test_reshape_a_boundary_by_dragging_and_splitting_edges(app):
     assert len(p.nodes[f.id].outline) in (0, n_before - 1)
     scene.reset_frame_outline(f.id)
     assert p.nodes[f.id].outline == []
+
+
+def test_boundary_corners_are_rounded_like_arrow_bends(app):
+    from PySide6.QtCore import QPointF
+    p, scene, view = _board(app)
+    f = p.add_node("frame", 0, 0, w=400, h=300, text="Area")
+    item = scene.node_items[f.id]
+    for shape in (None, [QPointF(0, 0), QPointF(400, 0), QPointF(400, 150), QPointF(200, 150),
+                         QPointF(200, 300), QPointF(0, 300)]):
+        if shape:
+            item.commit_outline(shape)
+        path = item.outline_path()
+        assert not path.contains(QPointF(1, 1))        # the sharp corner is cut off
+        assert path.contains(QPointF(20, 20))
+    assert path.contains(QPointF(201, 151))            # the inside (notch) corner is rounded too
+    assert not path.contains(QPointF(230, 180))        # but the notch is still cut out
+
+
+def test_stacking_defaults_and_front_back_for_everything(app):
+    """Boxes, arrows and boundaries share one stacking order."""
+    import os, tempfile
+    from flowboard.model import Project
+    p, scene, view = _board(app)
+    a = p.add_node("box", 0, 0, text="a")
+    b = p.add_node("box", 300, 0, text="b")
+    e = p.add_edge(a.id, b.id)
+    outer = p.add_node("frame", -40, -60, w=600, h=300, text="outer")
+    inner = p.add_node("frame", -20, -40, w=250, h=200, text="inner")
+    # defaults: boundaries at the back (nested one in front of its parent), arrows under boxes
+    assert p.nodes[outer.id].z < p.nodes[inner.id].z < p.edges[e.id].z < min(a.z, b.z)
+    c = p.add_node("box", 600, 0, text="c")
+    e2 = p.add_edge(b.id, c.id)
+    assert p.edges[e2.id].z == p.edges[e.id].z               # arrows start level
+    # an arrow to the front, a boundary to the front, a box to the back
+    scene.select_ids(edge_ids=[e.id])
+    scene.arrange("front")
+    assert p.edges[e.id].z > max(n.z for n in p.nodes.values())
+    assert scene.edge_items[e.id].zValue() == p.edges[e.id].z
+    scene.select_ids([outer.id])
+    scene.arrange("front")
+    assert scene.node_items[outer.id].zValue() == max(scene.node_items[i].zValue() for i in p.nodes)
+    scene.select_ids([a.id])
+    scene.arrange("back")
+    assert p.nodes[a.id].z == min(p._all_z())
+    # renumbered tidily, ties kept
+    assert sorted(set(p._all_z())) == [float(i) for i in range(1, len(set(p._all_z())) + 1)]
+    # one undo step each
+    p.undo()
+    assert p.nodes[a.id].z != min(p._all_z())
+    # saved and loaded
+    path = os.path.join(tempfile.mkdtemp(), "z.flow")
+    p.save(path)
+    q = Project()
+    q.open(path)
+    assert q.edges[e.id].z == p.edges[e.id].z and q.nodes[outer.id].z == p.nodes[outer.id].z
+
+
+def test_forward_backward_only_steps_past_overlapping_things(app):
+    p, scene, view = _board(app)
+    a = p.add_node("box", 0, 0, text="a")
+    b = p.add_node("box", 60, 30, text="b overlaps a")
+    far = p.add_node("box", 900, 900, text="far away")
+    assert a.z < b.z < far.z
+    scene.select_ids([a.id])
+    scene.arrange("forward")                     # past b (overlapping), not past far
+    assert p.nodes[b.id].z < p.nodes[a.id].z < p.nodes[far.id].z
+    scene.arrange("forward")                     # nothing else overlaps: no change
+    assert p.nodes[a.id].z < p.nodes[far.id].z
+    scene.arrange("backward")
+    assert p.nodes[a.id].z < p.nodes[b.id].z
+
+
+def test_arrow_in_front_of_a_box_runs_across_it(app):
+    from PySide6.QtCore import QRectF
+    p, scene, view = _board(app)
+    a = p.add_node("box", 0, 0, text="a")
+    b = p.add_node("box", 600, 0, text="b")
+    mid = p.add_node("box", 300, 0, text="in the way")
+    e = p.add_edge(a.id, b.id, style="manual", points=[])
+    it = scene.edge_items[e.id]
+    it.pts = [(160, 40), (600, 40)]                # straight through the middle box
+    it._bounds = QRectF(160, 30, 440, 20)
+    scene.compute_gaps()
+    assert it.gaps                                 # behind the box: broken around it
+    scene.select_ids(edge_ids=[e.id])
+    scene.arrange("front")
+    it.pts = [(160, 40), (600, 40)]
+    it._bounds = QRectF(160, 30, 440, 20)
+    scene.compute_gaps()
+    assert not it.gaps                             # in front: runs straight across
+
+
+def test_old_files_keep_their_look_when_stacking_is_added(app):
+    from flowboard.model import Project
+    p = Project()
+    data = {"next_id": 10, "settings": {}, "people": [], "sections": [], "layered": False,
+            "nodes": [dict(id=1, kind="box", x=0, y=0, w=160, h=80, z=5),
+                      dict(id=2, kind="box", x=300, y=0, w=160, h=80, z=2),
+                      dict(id=3, kind="frame", x=-20, y=-40, w=200, h=150, z=9),
+                      dict(id=4, kind="frame", x=-50, y=-60, w=700, h=300, z=7)],
+            "edges": [dict(id=5, src=1, dst=2), dict(id=6, src=2, dst=1)]}
+    p._load_dict(data)
+    z = {k: v.z for k, v in p.nodes.items()}
+    assert z[4] < z[3] < p.edges[5].z == p.edges[6].z < z[2] < z[1]
+
+
+def test_alt_click_lists_overlapping_things_to_pick_from(app):
+    from PySide6.QtCore import QPointF
+    from PySide6.QtWidgets import QMenu
+    p, scene, view = _board(app)
+    f = p.add_node("frame", 0, 0, w=500, h=300, text="Area")
+    a = p.add_node("box", 100, 100, text="bottom box")
+    b = p.add_node("box", 140, 120, text="top box")
+    app.processEvents()
+    under = scene.items_under(QPointF(170, 150))
+    assert [scene.describe(i) for i in under] == ["Box: top box", "Box: bottom box", "Boundary: Area"]
+    # pick the hidden one from the list
+    m = QMenu()
+    acts = view.fill_pick_menu(m, under)
+    pick = next(a_ for a_, it in acts.items() if it.node_id == a.id)
+    m.hovered.emit(pick)
+    assert scene._peek is not None                 # outlined while hovering
+    m.triggered.emit(pick)
+    m.aboutToHide.emit()
+    assert scene._peek is None
+    assert scene.selected_node_ids() == [a.id]
+    # just inside a boundary (no box there) the boundary is still listed
+    assert [scene.describe(i) for i in scene.items_under(QPointF(400, 250))] == ["Boundary: Area"]
+
+
+def test_highlight_whats_inside_a_boundary(app):
+    from flowboard.canvas import FrameItem
+    p, scene, view = _board(app)
+    feed = p.add_node("box", -400, 100, text="feeds in")
+    a = p.add_node("box", 40, 60, text="a")
+    b = p.add_node("box", 40, 220, text="b")
+    out = p.add_node("box", 500, 220, text="leads to")
+    other = p.add_node("box", 500, 600, text="unrelated")
+    f = p.add_node("frame", 0, 0, w=300, h=400, text="Area")
+    e_in = p.add_edge(feed.id, a.id)
+    e_ab = p.add_edge(a.id, b.id)
+    e_out = p.add_edge(b.id, out.id)
+    scene.highlight_frame(f.id)
+    role = scene.highlight_role
+    assert role("n", f.id) == "origin"
+    assert role("n", a.id) == role("n", b.id) == "inside" and role("e", e_ab.id) == "inside"
+    assert role("n", feed.id) == "up" and role("e", e_in.id) == "up"
+    assert role("n", out.id) == "down" and role("e", e_out.id) == "down"
+    assert role("n", other.id) is None                       # dimmed
+    nodes, edges = scene.highlighted_ids()
+    assert {a.id, b.id, f.id, feed.id, out.id} == nodes
+    scene.highlight_frame(f.id, links=False)
+    assert role("n", feed.id) is None and role("n", a.id) == "inside"
+    view.grab()                                              # paints without errors
+
+
+def test_escape_clears_highlight_then_selection_from_anywhere(app):
+    from flowboard.main_window import MainWindow
+    w = MainWindow()
+    p, S = w.project, w.scene
+    a = p.add_node("box", 0, 0, text="a")
+    b = p.add_node("box", 300, 0, text="b")
+    p.add_edge(a.id, b.id)
+    S.select_ids([a.id, b.id])
+    S.highlight_connections(a.id)
+    w.escape()
+    assert S.highlight is None and S.selected_node_ids()      # first Esc: highlight
+    w.escape()
+    assert not S.selected_node_ids()                          # second Esc: selection
+    w.close()
+
+
+def test_boundary_title_can_sit_left_centre_or_right(app):
+    import os, tempfile
+    from flowboard.model import Project
+    p, scene, view = _board(app)
+    f = p.add_node("frame", 0, 0, w=500, h=300, text="Area")
+    assert p.nodes[f.id].align == "left"
+    for key in ("center", "right"):
+        p.update_node(f.id, align=key)
+        view.grab()                                     # paints
+    scene.start_text_edit(scene.node_items[f.id])       # editor follows the alignment
+    assert scene._editor.document().defaultTextOption().alignment() == Qt.AlignRight
+    scene.finish_text_edit(force=True)
+    path = os.path.join(tempfile.mkdtemp(), "a.flow")
+    p.save(path)
+    q = Project()
+    q.open(path)
+    assert q.nodes[f.id].align == "right"

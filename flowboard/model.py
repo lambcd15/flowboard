@@ -26,6 +26,7 @@ DEFAULT_BOX_COLOR = "#FFFFFF"
 DEFAULT_NOTE_COLOR = "#FFF3B0"
 DEFAULT_EDGE_COLOR = "#78889A"
 DEFAULT_FRAME_COLOR = "#E0E7FF"
+TITLE_ALIGN = {"left": "Top left", "center": "Top centre", "right": "Top right"}
 LINE_STYLES = {"solid": "Solid", "dashed": "Dashed", "dotted": "Dotted"}
 
 # Preset box sizes in board units (1 unit = 1 pixel at 100% zoom).
@@ -72,6 +73,7 @@ class Node:
     # Boundary outline: corners [[x, y], ...] relative to (x, y), straight
     # edges between them.  Empty = a plain (rounded) rectangle of w x h.
     outline: list = field(default_factory=list)
+    align: str = "left"           # boundary title: "left", "center" or "right"
 
     @property
     def is_task(self) -> bool:
@@ -91,6 +93,7 @@ class Edge:
     lag: int = 0                 # working days; negative = overlap allowed (set by dragging)
     line: str = "auto"           # "auto" (dashed if drawing only), "solid", "dashed", "dotted"
     points: list = field(default_factory=list)   # bends [[x, y], ...] for style "manual"
+    z: float = 0.0               # stacking order, shared with boxes, notes and boundaries
 
 
 @dataclass
@@ -262,6 +265,8 @@ class Project(QObject):
             e.points = [list(p) for p in e.points]
             if e.src in self.nodes and e.dst in self.nodes:
                 self.edges[e.id] = e
+        if not data.get("layered", True):
+            self.restack_legacy()
         all_ids = list(self.nodes) + list(self.edges) + list(self.people) + list(self.sections)
         self._next_id = max([data.get("next_id", 1)] + [i + 1 for i in all_ids])
 
@@ -350,13 +355,14 @@ class Project(QObject):
     def add_node(self, kind="box", x=0.0, y=0.0, size="M", **values) -> Node:
         self._checkpoint()
         w, h = NOTE_SIZE if kind == "note" else BOX_SIZES.get(size, BOX_SIZES["M"])
-        z = max([n.z for n in self.nodes.values()], default=0) + 1
-        node = Node(id=self._new_id(), kind=kind, x=x, y=y, w=w, h=h, z=z,
+        node = Node(id=self._new_id(), kind=kind, x=x, y=y, w=w, h=h, z=0,
                     color={"note": DEFAULT_NOTE_COLOR, "frame": DEFAULT_FRAME_COLOR}.get(
                         kind, DEFAULT_BOX_COLOR),
                     in_gantt=(kind == "box"))
         for k, v in values.items():
             setattr(node, k, v)
+        if "z" not in values:
+            node.z = self._new_node_z(node)
         self.nodes[node.id] = node
         self.node_added.emit(node.id)
         self._touched()
@@ -425,11 +431,90 @@ class Project(QObject):
             self.node_removed.emit(nid)
         self._touched()
 
-    def bring_to_front(self, node_ids, front=True):
-        zs = [n.z for n in self.nodes.values()] or [0]
-        base = max(zs) + 1 if front else min(zs) - len(node_ids)
-        ordered = sorted(node_ids, key=lambda i: self.nodes[i].z)
-        self.update_many({nid: {"z": base + k} for k, nid in enumerate(ordered)})
+    # ------------------------------------------------------------- stacking
+    # Boxes, notes, boundaries and arrows share one stacking order (z): a
+    # higher z is drawn in front.  New things get sensible defaults:
+    #   boxes / notes  in front of everything
+    #   arrows         just behind the lowest box (so they run under boxes)
+    #   boundaries     behind everything, or just in front of a boundary
+    #                  they sit inside (so nested ones stay visible)
+    # Equal z values are allowed (all arrows start level, for instance).
+
+    def _all_z(self) -> list[float]:
+        return [n.z for n in self.nodes.values()] + [e.z for e in self.edges.values()]
+
+    def _new_node_z(self, node: Node) -> float:
+        zs = self._all_z()
+        if node.kind != "frame":
+            return max(zs, default=0) + 1
+        inside = [f.z for f in self.nodes.values() if f.kind == "frame"
+                  and f.x <= node.x and f.y <= node.y
+                  and f.x + f.w >= node.x + node.w and f.y + f.h >= node.y + node.h]
+        if inside:
+            return max(inside) + 0.5
+        return min(zs, default=0) - 1
+
+    def _new_edge_z(self) -> float:
+        lowest_box = min((n.z for n in self.nodes.values() if n.kind != "frame"),
+                         default=float("inf"))
+        under = [e.z for e in self.edges.values() if e.z < lowest_box]
+        if under:
+            return max(under)                  # level with the arrows already under the boxes
+        return 0.0 if lowest_box == float("inf") else lowest_box - 0.5
+
+    def set_layers(self, node_z: dict[int, float], edge_z: dict[int, float]):
+        """Apply new stacking values as one undo step, then renumber everything
+        1, 2, 3... (keeping ties) so the numbers stay small and tidy."""
+        node_z = {k: v for k, v in node_z.items() if k in self.nodes}
+        edge_z = {k: v for k, v in edge_z.items() if k in self.edges}
+        if not node_z and not edge_z:
+            return
+        self._checkpoint()
+        for k, v in node_z.items():
+            self.nodes[k].z = v
+        for k, v in edge_z.items():
+            self.edges[k].z = v
+        rank = {z: i + 1 for i, z in enumerate(sorted(set(self._all_z())))}
+        for n in self.nodes.values():
+            old, n.z = n.z, float(rank[n.z])
+            if n.id in node_z or old != n.z:
+                self.node_changed.emit(n.id)
+        for e in self.edges.values():
+            old, e.z = e.z, float(rank[e.z])
+            if e.id in edge_z or old != e.z:
+                self.edge_changed.emit(e.id)
+        self._touched()
+
+    def restack_legacy(self):
+        """Files from before stacking was shared (format 8 and older) drew
+        boundaries behind arrows, biggest at the bottom, and arrows behind
+        boxes.  Turn that into explicit z values so they look the same."""
+        frames = sorted((n for n in self.nodes.values() if n.kind == "frame"),
+                        key=lambda n: (-(n.w * n.h), n.id))
+        others = sorted((n for n in self.nodes.values() if n.kind != "frame"),
+                        key=lambda n: (n.z, n.id))
+        z = 1.0
+        for n in frames:
+            n.z, z = z, z + 1
+        for e in self.edges.values():
+            e.z = z                            # arrows all level, as before
+        z += 1
+        for n in others:
+            n.z, z = z, z + 1
+
+    def bring_to_front(self, node_ids, front=True, edge_ids=()):
+        """Move things to the very front (or very back), keeping their own order."""
+        node_ids, edge_ids = list(node_ids), list(edge_ids)
+        if not node_ids and not edge_ids:
+            return
+        zs = self._all_z() or [0]
+        things = sorted([(self.nodes[i].z, "n", i) for i in node_ids]
+                        + [(self.edges[i].z, "e", i) for i in edge_ids])
+        base = max(zs) + 1 if front else min(zs) - len(things)
+        nz, ez = {}, {}
+        for k, (_, kind, i) in enumerate(things):
+            (nz if kind == "n" else ez)[i] = base + k
+        self.set_layers(nz, ez)
 
     # ----------------------------------------------------------------- edges
     def add_edge(self, src: int, dst: int, **values) -> Edge | None:
@@ -442,6 +527,8 @@ class Project(QObject):
             return None
         self._checkpoint()
         edge = Edge(id=self._new_id(), src=src, dst=dst, **values)
+        if "z" not in values:
+            edge.z = self._new_edge_z()
         self.edges[edge.id] = edge
         self.edge_added.emit(edge.id)
         self._auto_shift()

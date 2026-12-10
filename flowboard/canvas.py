@@ -19,11 +19,12 @@ from PySide6.QtGui import (QBrush, QColor, QCursor, QFont, QFontMetricsF, QPaint
                            QPainterPath, QPainterPathStroker, QPen, QPolygonF,
                            QTextOption)
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QFrame, QGraphicsItem, QGraphicsLineItem,
+                               QGraphicsPathItem,
                                QGraphicsScene, QGraphicsTextItem, QGraphicsView, QHBoxLayout,
                                QLabel, QMenu, QRubberBand, QToolButton)
 
 from . import routing
-from .model import BOX_SIZES, MIN_H, MIN_W, Project
+from .model import BOX_SIZES, MIN_H, MIN_W, TITLE_ALIGN, Project
 
 BG = QColor("#F1F3F7")
 DOT = QColor("#C3C9D4")
@@ -36,6 +37,7 @@ LATE = QColor("#DC2626")
 HL_UP = QColor("#EA580C")       # upstream: what leads to the box
 HL_DOWN = QColor("#16A34A")     # downstream: what the box leads to
 HL_ORIGIN = QColor("#7C3AED")   # the box you started from
+HL_IN = QColor("#0284C7")       # inside a highlighted boundary
 HL_DIM = 0.22                   # how faint everything else gets
 
 
@@ -47,8 +49,12 @@ def highlight_role(h, kind: str, i):
     if kind == "n":
         if i == h["origin"]:
             return "origin"
+        if i in h.get("inside", ()):
+            return "inside"
         up, dn = i in h["up"], i in h["down"]
     else:
+        if i in h.get("inside_e", ()):
+            return "inside"
         up, dn = i in h["up_e"], i in h["down_e"]
     return "both" if up and dn else "up" if up else "down" if dn else None
 OVERLAP_C = QColor("#7C3AED")
@@ -185,7 +191,7 @@ class NodeItem(QGraphicsItem):
         if self.flow.highlight and role is None:
             p.setOpacity(HL_DIM)
         rings = {"origin": [HL_ORIGIN], "up": [HL_UP], "down": [HL_DOWN],
-                 "both": [HL_UP, HL_DOWN]}.get(role, [])
+                 "both": [HL_UP, HL_DOWN], "inside": [HL_IN]}.get(role, [])
         for k, col in enumerate(rings):
             grow = 5 + 5 * (len(rings) - 1 - k)
             halo = QColor(col)
@@ -406,6 +412,7 @@ PEN_STYLES = {"solid": Qt.SolidLine, "dashed": Qt.DashLine, "dotted": Qt.DotLine
 FRAME_GRAB = 7         # how close (px) to a boundary edge counts as grabbing it
 FRAME_CORNER = 5       # half-size of a corner handle
 FRAME_ALIGN = 8        # a dragged corner snaps level with its neighbours within this
+FRAME_ROUND = 12       # corner rounding, the same as arrow bends
 
 
 def _seg_dist(p: QPointF, a: QPointF, b: QPointF) -> tuple[float, QPointF]:
@@ -422,6 +429,7 @@ class FrameItem(NodeItem):
     sub-section of the flow.
 
     * Drag the title strip to move it; everything wholly inside comes along.
+    * Its corners are rounded like arrow bends.
     * Its outline is reshaped like a hand-routed arrow: drag an edge to slide
       it, drag a corner to move it, drag the dot in the middle of an edge (or
       double-click the edge) to split it into two, double-click a corner to
@@ -442,9 +450,7 @@ class FrameItem(NodeItem):
 
     def sync(self):
         self.prepareGeometryChange()
-        super().sync()
-        # bigger boundaries sit underneath smaller ones, all below arrows
-        self.setZValue(-3_000_000 - (self.w * self.h) / 1000.0)
+        super().sync()                           # z comes from the node, like any box
 
     # ---------------------------------------------------------- geometry
     def custom(self) -> bool:
@@ -461,12 +467,20 @@ class FrameItem(NodeItem):
         return [QPointF(0, 0), QPointF(self.w, 0), QPointF(self.w, self.h), QPointF(0, self.h)]
 
     def outline_path(self) -> QPainterPath:
+        """The outline with its corners rounded the same way as arrow bends."""
+        c = [(q.x(), q.y()) for q in self.corners()]
+        # a closed loop: start and finish half-way along the last edge so the
+        # first corner gets rounded too
+        m = ((c[-1][0] + c[0][0]) / 2, (c[-1][1] + c[0][1]) / 2)
         p = QPainterPath()
-        if self.custom():
-            p.addPolygon(QPolygonF(self.corners()))
-            p.closeSubpath()
-        else:
-            p.addRoundedRect(self.rect(), 12, 12)
+        for cmd in routing.rounded_segments([m] + c + [m], FRAME_ROUND):
+            if cmd[0] == "M":
+                p.moveTo(*cmd[1])
+            elif cmd[0] == "L":
+                p.lineTo(*cmd[1])
+            else:
+                p.quadTo(QPointF(*cmd[1]), QPointF(*cmd[2]))
+        p.closeSubpath()
         return p
 
     def _bbox(self) -> QRectF:
@@ -545,7 +559,8 @@ class FrameItem(NodeItem):
         if n is None:
             return
         selected = self.isSelected() and not self.flow.exporting
-        if self.flow.highlight:
+        role = self.flow.highlight_role("n", self.node_id)
+        if self.flow.highlight and role is None:
             p.setOpacity(HL_DIM)
         base = QColor(n.color)
         pastel = base.lightness() > 200
@@ -561,8 +576,11 @@ class FrameItem(NodeItem):
         p.drawPath(path)
         p.setBrush(strip)
         p.drawPath(self.title_path())
-        pen = QPen(SELECT if selected else border, 2.4 if selected else 1.6,
-                   PEN_STYLES.get(n.line, Qt.SolidLine), Qt.FlatCap, Qt.MiterJoin)
+        if role in ("origin", "inside") and not selected:
+            border = HL_IN                     # the highlighted boundary (and ones inside it)
+        pen = QPen(SELECT if selected else border,
+                   2.4 if selected or role == "origin" else 1.6,
+                   PEN_STYLES.get(n.line, Qt.SolidLine), Qt.FlatCap, Qt.RoundJoin)
         p.setPen(pen)
         p.setBrush(Qt.NoBrush)
         p.drawPath(path)
@@ -573,7 +591,8 @@ class FrameItem(NodeItem):
             p.setPen(TEXT_DARK if pastel else border.darker(120))
             fm = QFontMetricsF(f)
             title = n.text or "Boundary"
-            p.drawText(tr.adjusted(12, 0, -12, 0), Qt.AlignVCenter | Qt.AlignLeft,
+            side = {"center": Qt.AlignHCenter, "right": Qt.AlignRight}.get(n.align, Qt.AlignLeft)
+            p.drawText(tr.adjusted(12, 0, -12, 0), Qt.AlignVCenter | side,
                        fm.elidedText(" ".join(title.split()), Qt.ElideRight, tr.width() - 24))
         if selected:                             # corner handles and split dots
             p.setOpacity(1.0)
@@ -783,7 +802,7 @@ class EdgeItem(QGraphicsItem):
         self.edge_id = edge_id
         self.src, self.dst = src, dst
         self.setFlags(QGraphicsItem.ItemIsSelectable)
-        self.setZValue(-1_000_000)      # arrows sit underneath boxes
+        self.setZValue(self.edge.z)     # shared stacking order (Project.set_layers)
         self._path = QPainterPath()
         self._head = QPolygonF()
         self._label_rect = QRectF()
@@ -909,7 +928,7 @@ class EdgeItem(QGraphicsItem):
         role = self.flow.highlight_role("e", self.edge_id)
         if self.flow.highlight and role is None:
             p.setOpacity(HL_DIM)
-        hl = {"up": HL_UP, "down": HL_DOWN, "both": HL_DOWN}.get(role)
+        hl = {"up": HL_UP, "down": HL_DOWN, "both": HL_DOWN, "inside": HL_IN}.get(role)
         color = SELECT if selected else hl if hl is not None else QColor(e.color)
         p.setRenderHint(QPainter.Antialiasing)
         p.save()
@@ -1085,6 +1104,9 @@ class InlineEditor(QGraphicsTextItem):
         self.document().setDefaultTextOption(opt)
         if n.kind == "frame":
             self.setTextWidth(max(60, target.title_text_rect().width() - 20))
+            opt = self.document().defaultTextOption()
+            opt.setAlignment({"center": Qt.AlignHCenter, "right": Qt.AlignRight}.get(n.align, Qt.AlignLeft))
+            self.document().setDefaultTextOption(opt)
         else:
             self.setTextWidth(max(20, target.w - (34 if n.kind == "note" else 20)))
         self.document().contentsChanged.connect(self._place)
@@ -1130,6 +1152,7 @@ class FlowScene(QGraphicsScene):
         self.highlight: dict | None = None     # see highlight_connections()
         self._syncing = False
         self._editor: InlineEditor | None = None
+        self._peek: QGraphicsPathItem | None = None   # outline shown while picking from a list
         self._connect_src: NodeItem | None = None
         self._temp_line: QGraphicsLineItem | None = None
 
@@ -1204,6 +1227,35 @@ class FlowScene(QGraphicsScene):
         self.message.emit(("Connected – " + ", ".join(bits) +
                            (" · direct links only" if direct else "") + ".  Esc clears."))
 
+    def highlight_frame(self, fid: int, links=True):
+        """Highlight everything inside a boundary (blue) and dim the rest.
+        links=True also shows what feeds into it from outside (orange) and
+        what it leads to outside (green), one arrow away: its "interface"."""
+        p = self.project
+        if fid not in p.nodes:
+            return
+        inside = set(self.frame_contents(fid))
+        inside_e, up, dn, up_e, dn_e = set(), set(), set(), set(), set()
+        for e in p.edges.values():
+            si, di = e.src in inside, e.dst in inside
+            if si and di:
+                inside_e.add(e.id)
+            elif links and e.dependency and si:
+                dn.add(e.dst)
+                dn_e.add(e.id)
+            elif links and e.dependency and di:
+                up.add(e.src)
+                up_e.add(e.id)
+        self.highlight = {"origin": fid, "frame": True, "inside": inside, "inside_e": inside_e,
+                          "down": dn, "up": up, "down_e": dn_e, "up_e": up_e,
+                          "direct": True, "loops": False}
+        self._refresh_highlight()
+        boxes = sum(1 for i in inside if p.nodes[i].kind == "box")
+        msg = f"Inside “{' '.join((p.nodes[fid].text or 'Boundary').split())}”: {boxes} boxes (blue)"
+        if links:
+            msg += f", fed by {len(up)} (orange), leads to {len(dn)} (green)"
+        self.message.emit(msg + ".  Esc clears.")
+
     def clear_highlight(self):
         if self.highlight is not None:
             self.highlight = None
@@ -1214,8 +1266,8 @@ class FlowScene(QGraphicsScene):
 
     def highlighted_ids(self):
         h = self.highlight or {}
-        nodes = ({h["origin"]} | h["up"] | h["down"]) if h else set()
-        return nodes, (h.get("up_e", set()) | h.get("down_e", set()))
+        nodes = ({h["origin"]} | h["up"] | h["down"] | h.get("inside", set())) if h else set()
+        return nodes, (h.get("up_e", set()) | h.get("down_e", set()) | h.get("inside_e", set()))
 
     def _refresh_highlight(self):
         for it in self.all_items():
@@ -1275,14 +1327,17 @@ class FlowScene(QGraphicsScene):
           so it's obvious it doesn't connect there."""
         G, B = EdgeItem.GAP, EdgeItem.BOX_GAP
         items = {eid: it for eid, it in self.edge_items.items() if len(it.pts) >= 2}
-        cross = routing.crossings({eid: it.pts for eid, it in items.items()})
-        rects = {nid: n.scene_rect() for nid, n in self.node_items.items()
+        cross = routing.crossings({eid: it.pts for eid, it in items.items()},
+                                  {eid: it.zValue() for eid, it in items.items()})
+        rects = {nid: (n.scene_rect(), n.zValue()) for nid, n in self.node_items.items()
                  if not isinstance(n, FrameItem)}       # arrows pass over boundaries freely
         for eid, it in items.items():
             gaps = [QRectF(x - G, y - G, 2 * G, 2 * G) for x, y in cross.get(eid, [])]
             bb = it._bounds
-            for nid, r in rects.items():
-                if nid in (it.src.node_id, it.dst.node_id) or not bb.intersects(r):
+            for nid, (r, z) in rects.items():
+                # only boxes in front of the arrow break it; one brought in
+                # front of a box simply runs across it
+                if nid in (it.src.node_id, it.dst.node_id) or z < it.zValue() or not bb.intersects(r):
                     continue
                 if routing.touches_box(it.pts, (r.x(), r.y(), r.width(), r.height()), B / 2):
                     gaps.append(r.adjusted(-B, -B, B, B))
@@ -1316,6 +1371,7 @@ class FlowScene(QGraphicsScene):
             else:
                 self.highlight["up"].discard(nid)
                 self.highlight["down"].discard(nid)
+                self.highlight.get("inside", set()).discard(nid)
         item = self.node_items.pop(nid, None)
         if item:
             if self._editor and self._editor.target is item:
@@ -1348,6 +1404,9 @@ class FlowScene(QGraphicsScene):
             item.src, item.dst = self.node_items[e.src], self.node_items[e.dst]
             item.src.edges.add(item)
             item.dst.edges.add(item)
+        if item.zValue() != e.z:
+            item.setZValue(e.z)
+            self.schedule_reroute()                 # gaps depend on what's in front
         item.update_path()
 
     def _edge_removed(self, eid):
@@ -1466,6 +1525,88 @@ class FlowScene(QGraphicsScene):
         for i in edge_ids:
             if i in self.edge_items:
                 self.edge_items[i].setSelected(True)
+
+    # ------------------------------------------------------------ stacking
+    @staticmethod
+    def footprint(it) -> QPainterPath:
+        """The area an item covers, in scene coordinates (a boundary covers
+        its whole inside, not just the border you can grab)."""
+        if isinstance(it, FrameItem):
+            return it.mapToScene(it.outline_path())
+        return it.mapToScene(it.shape())
+
+    def arrange(self, how: str):
+        """Restack the selection.  how: "front" / "back" (all the way), or
+        "forward" / "backward" (one step: past the next thing it overlaps)."""
+        sel = [it for it in self.selectedItems() if isinstance(it, (NodeItem, EdgeItem))]
+        if not sel:
+            return
+        if how in ("front", "back"):
+            self.project.bring_to_front([it.node_id for it in sel if isinstance(it, NodeItem)],
+                                        front=how == "front",
+                                        edge_ids=[it.edge_id for it in sel if isinstance(it, EdgeItem)])
+            return
+        up = how == "forward"
+        others = [it for it in list(self.node_items.values()) + list(self.edge_items.values())
+                  if not it.isSelected()]
+        nz, ez = {}, {}
+        for it in sorted(sel, key=lambda i: i.zValue(), reverse=up):
+            z, area = it.zValue(), self.footprint(it)
+            past = [o.zValue() for o in others
+                    if (o.zValue() > z if up else o.zValue() < z) and area.intersects(self.footprint(o))]
+            if not past:
+                continue
+            new = min(past) + 0.5 if up else max(past) - 0.5
+            if isinstance(it, NodeItem):
+                nz[it.node_id] = new
+            else:
+                ez[it.edge_id] = new
+        if nz or ez:
+            self.project.set_layers(nz, ez)
+        else:
+            self.message.emit("Nothing overlapping it to move "
+                              + ("in front of." if up else "behind."))
+
+    # ------------------------------------------------- picking overlapping
+    def items_under(self, sp: QPointF) -> list:
+        """Everything at a point, front to back, including a boundary whose
+        inside the point is in.  For choosing between overlapping things."""
+        out = [it for it in self.items(sp) if isinstance(it, (NodeItem, EdgeItem))]
+        for it in self.node_items.values():
+            if isinstance(it, FrameItem) and it not in out and self.footprint(it).contains(sp):
+                out.append(it)
+        out.sort(key=lambda i: -i.zValue())
+        return out
+
+    def describe(self, it) -> str:
+        """A short label for an item, e.g. "Box: Order lights"."""
+        def short(t):
+            t = " ".join((t or "").split())
+            return (t[:38] + "…") if len(t) > 40 else t
+        if isinstance(it, EdgeItem):
+            e = it.edge
+            return (f"Arrow: {short(self.project.nodes[e.src].text) or '(box)'} → "
+                    f"{short(self.project.nodes[e.dst].text) or '(box)'}")
+        n = self.project.nodes[it.node_id]
+        kind = {"note": "Note", "frame": "Boundary"}.get(n.kind, "Box")
+        return f"{kind}: {short(n.text) or '(no text)'}"
+
+    def peek(self, it):
+        """Outline one item (while hovering it in a pick list); None clears."""
+        if self._peek is not None:
+            self.removeItem(self._peek)
+            self._peek = None
+        if it is None or it.scene() is not self:
+            return
+        pk = QGraphicsPathItem(self.footprint(it))
+        pen = QPen(SELECT, 3, Qt.DashLine)
+        pen.setCosmetic(True)
+        pk.setPen(pen)
+        pk.setBrush(QColor(37, 99, 235, 45))
+        pk.setZValue(1e12)
+        pk.setAcceptedMouseButtons(Qt.NoButton)
+        self.addItem(pk)
+        self._peek = pk
 
     # ----------------------------------------------------- connecting boxes
     def set_connect_mode(self, on: bool):
@@ -1839,7 +1980,7 @@ class FlowScene(QGraphicsScene):
 def _dot(*colors):
     """Small menu icon: one or two coloured dots."""
     from PySide6.QtGui import QIcon, QPixmap
-    pm = QPixmap(28, 14)
+    pm = QPixmap(2 + 13 * len(colors), 14)
     pm.fill(Qt.transparent)
     p = QPainter(pm)
     p.setRenderHint(QPainter.Antialiasing)
@@ -2058,6 +2199,17 @@ class FlowView(QGraphicsView):
             self.set_cursor_shape(Qt.ClosedHandCursor)
             e.accept()
             return
+        # Alt+click: choose from everything under the cursor (as in KiCad).
+        # Alt+drag on empty board still removes from the selection.
+        if (e.button() == Qt.LeftButton and e.modifiers() & Qt.AltModifier
+                and not self.flow.connect_mode):
+            sp = self.mapToScene(e.position().toPoint())
+            direct = [it for it in self.flow.items(sp) if isinstance(it, (NodeItem, EdgeItem))]
+            if direct or len(self.flow.items_under(sp)) > 1:
+                self.pick_menu(sp, e.globalPosition().toPoint(),
+                               add=bool(e.modifiers() & (Qt.ShiftModifier | Qt.ControlModifier)))
+                e.accept()
+                return
         keep = list(self.flow.selectedItems())
         super().mousePressEvent(e)
         # Pressed on empty board: start a drag-selection box.
@@ -2130,17 +2282,55 @@ class FlowView(QGraphicsView):
         return out
 
     # ------------------------------------------------ right-click selection
+    def fill_pick_menu(self, m: QMenu, items, add=False):
+        """List items in a menu; hovering one outlines it on the board,
+        choosing it selects it."""
+        S = self.flow
+        acts = {}
+        for it in items:
+            a = m.addAction(_swatch(S.item_color(it)), S.describe(it))
+            a.setCheckable(True)
+            a.setChecked(it.isSelected())
+            acts[a] = it
+
+        def choose(a):
+            it = acts.get(a)
+            if it is None or it.scene() is not S:
+                return
+            if add:
+                it.setSelected(not it.isSelected())
+            else:
+                S.clearSelection()
+                it.setSelected(True)
+        m.hovered.connect(lambda a: S.peek(acts.get(a)))
+        m.aboutToHide.connect(lambda: S.peek(None))
+        m.triggered.connect(choose)
+        return acts
+
+    def pick_menu(self, sp: QPointF, global_pos, add=False):
+        """Pop up a list of everything under the cursor to select from."""
+        items = self.flow.items_under(sp)
+        if not items:
+            return
+        m = QMenu(self)
+        m.addSection("Select (front to back)")
+        self.fill_pick_menu(m, items, add)
+        m.exec(global_pos)
+
     def contextMenuEvent(self, e):
         if self.flow.connect_mode:
             return
         S, p = self.flow, self.flow.project
         sp = self.mapToScene(e.pos())
+        under = S.items_under(sp)
         hit = next((it for it in S.items(sp) if isinstance(it, (NodeItem, EdgeItem))), None)
         if hit is not None and not hit.isSelected():
             S.clearSelection()
             hit.setSelected(True)
         sel = [it for it in S.selectedItems() if isinstance(it, (NodeItem, EdgeItem))]
         m = QMenu(self)
+        if len(under) > 1:                     # overlapping things: pick one (Alt+click)
+            self.fill_pick_menu(m.addMenu("Select under cursor\tAlt+click"), under)
 
         def node(it):
             return p.nodes.get(it.node_id) if isinstance(it, NodeItem) else None
@@ -2201,8 +2391,21 @@ class FlowView(QGraphicsView):
         if isinstance(hit, FrameItem):
             fid = hit.node_id
             m.addAction("Make a Gantt section from this boundary", lambda: S.section_from_frame(fid))
+            hlf = m.addMenu("Highlight what's inside")
+            hlf.addAction(_dot(HL_IN, HL_UP, HL_DOWN),
+                          "Inside, plus what feeds in (orange) and what it leads to (green)",
+                          lambda: S.highlight_frame(fid))
+            hlf.addAction(_dot(HL_IN), "Inside only", lambda: S.highlight_frame(fid, links=False))
             m.addAction("Select everything inside", lambda: S.select_ids([fid] + S.frame_contents(fid)))
             m.addAction("Rename…", lambda: S.start_text_edit(hit))
+            tp = m.addMenu("Title position")
+            cur = p.nodes[fid].align
+            for key, label in TITLE_ALIGN.items():
+                act = tp.addAction(label, lambda key=key: p.update_many(
+                    {i: {"align": key} for i in S.selected_node_ids() if p.nodes[i].kind == "frame"}
+                    or {fid: {"align": key}}))
+                act.setCheckable(True)
+                act.setChecked(key == cur)
             if hit.custom():
                 m.addAction("Reset outline to a rectangle", lambda: S.reset_frame_outline(fid))
             m.addSeparator()
@@ -2229,6 +2432,11 @@ class FlowView(QGraphicsView):
         m.addAction("Invert selection", S.invert_selection)
         if sel:
             m.addSeparator()
+            order = m.addMenu("Order")
+            order.addAction("Bring to front\t]", lambda: S.arrange("front"))
+            order.addAction("Bring forward\tCtrl+]", lambda: S.arrange("forward"))
+            order.addAction("Send backward\tCtrl+[", lambda: S.arrange("backward"))
+            order.addAction("Send to back\t[", lambda: S.arrange("back"))
             m.addAction("Link selected boxes in order\tL", S.link_selected)
             m.addAction("Duplicate\tCtrl+D", S.duplicate_selected)
             m.addAction("Delete\tDel", S.delete_selected)
@@ -2337,12 +2545,20 @@ class FlowView(QGraphicsView):
         if not h:
             self.hl_legend.hide()
             return
-        parts = [f"<span style='color:{HL_ORIGIN.name()}'>●</span> selected box"]
-        if h["up"] or h["up_e"]:
-            parts.append(f"<span style='color:{HL_UP.name()}'>●</span> upstream ({len(h['up'])})")
-        if h["down"] or h["down_e"]:
-            parts.append(f"<span style='color:{HL_DOWN.name()}'>●</span> downstream ({len(h['down'])})")
-        if h["direct"]:
+        if h.get("frame"):
+            parts = [f"<span style='color:{HL_IN.name()}'>●</span> inside the boundary "
+                     f"({len(h['inside'])})"]
+            if h["up"]:
+                parts.append(f"<span style='color:{HL_UP.name()}'>●</span> feeds in ({len(h['up'])})")
+            if h["down"]:
+                parts.append(f"<span style='color:{HL_DOWN.name()}'>●</span> leads to ({len(h['down'])})")
+        else:
+            parts = [f"<span style='color:{HL_ORIGIN.name()}'>●</span> selected box"]
+            if h["up"] or h["up_e"]:
+                parts.append(f"<span style='color:{HL_UP.name()}'>●</span> upstream ({len(h['up'])})")
+            if h["down"] or h["down_e"]:
+                parts.append(f"<span style='color:{HL_DOWN.name()}'>●</span> downstream ({len(h['down'])})")
+        if h["direct"] and not h.get("frame"):
             parts.append("direct links only")
         self.hl_legend.setText("&nbsp;&nbsp;".join(parts) + "&nbsp;&nbsp;<i>Esc clears</i>")
         self.hl_legend.adjustSize()

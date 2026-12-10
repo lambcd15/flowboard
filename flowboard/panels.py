@@ -12,7 +12,7 @@ from PySide6.QtWidgets import (QCheckBox, QColorDialog, QComboBox, QDateEdit, QD
                                QPlainTextEdit, QPushButton, QScrollArea, QSpinBox, QStackedWidget,
                                QTextBrowser, QToolButton, QVBoxLayout, QWidget)
 
-from .model import BOX_SIZES, EDGE_STYLES, LINE_STYLES, PALETTE, PEOPLE_COLORS, Project
+from .model import BOX_SIZES, EDGE_STYLES, LINE_STYLES, PALETTE, PEOPLE_COLORS, TITLE_ALIGN, Project
 
 
 def swatch_icon(color: str, size=14) -> QIcon:
@@ -154,6 +154,15 @@ class PropertiesPanel(QWidget):
         self.frame_line.activated.connect(lambda _: self._set_nodes(line=self.frame_line.currentData()))
         frl.addWidget(self.frame_line, 1)
         fr.addLayout(frl)
+        fra = QHBoxLayout()
+        fra.addWidget(QLabel("Title"))
+        self.frame_align = QComboBox()
+        for key, name in TITLE_ALIGN.items():
+            self.frame_align.addItem(name, key)
+        self.frame_align.activated.connect(
+            lambda _: self._set_nodes(align=self.frame_align.currentData()))
+        fra.addWidget(self.frame_align, 1)
+        fr.addLayout(fra)
         to_sec = QPushButton("Make a Gantt section from this boundary")
         to_sec.setToolTip("Every task inside the boundary goes into a new Gantt section\n"
                           "named after it.")
@@ -404,6 +413,7 @@ class PropertiesPanel(QWidget):
         self.frame_row.setVisible(is_frame)
         if is_frame:
             self.frame_line.setCurrentIndex(max(0, self.frame_line.findData(n.line)))
+            self.frame_align.setCurrentIndex(max(0, self.frame_align.findData(n.align)))
         if self.text_edit.toPlainText() != n.text:
             self.text_edit.setPlainText(n.text)
         self.font_spin.setValue(n.font_size)
@@ -776,13 +786,15 @@ Select an arrow to set it <b>solid, dashed or dotted</b><br><br>
 <b>Edit</b><br>
 <b>Enter / F2</b> edit text · <b>Esc</b> finish<br>
 <b>C</b> colour · <b>Del</b> delete · <b>Ctrl+D</b> duplicate<br>
-<b>Arrow keys</b> nudge (Shift for fine) · <b>] / [</b> front / back<br>
+<b>Arrow keys</b> nudge (Shift for fine)<br>
+<b>] / [</b> to front / back · <b>Ctrl+] / Ctrl+[</b> one step forward / back (boxes, arrows, boundaries)<br>
 <b>Ctrl+Z / Ctrl+Y</b> undo / redo<br><br>
 <b>Select</b><br>
 <b>Shift+click</b> add/remove · <b>drag</b> the board for a selection box<br>
-<b>Ctrl+A</b> all · <b>Ctrl+Shift+I</b> invert<br>
+<b>Alt+click</b> pick from everything under the cursor (overlapping things)<br>
+<b>Ctrl+A</b> all · <b>Ctrl+Shift+I</b> invert · <b>Esc</b> deselect<br>
 <b>Right-click</b> a box → <i>Highlight connections</i> (Esc clears)<br>
-Right-click a boundary → <i>Make a Gantt section</i><br>
+Right-click a boundary → <i>Highlight what's inside</i> or <i>Make a Gantt section</i><br>
 Boundary outline: drag an <b>edge</b> or <b>corner</b>; drag an edge's <b>middle dot</b> or <b>double-click</b> it to split<br><br>
 <b>View</b><br>
 <b>Ctrl+wheel</b> zoom · <b>Ctrl+= / −</b> ±5% · <b>Ctrl+0</b> 100%<br>
@@ -821,7 +833,9 @@ SHORTCUTS_HTML = """
 <tr><td><b>Del</b></td><td>Delete selection</td></tr>
 <tr><td><b>Ctrl+D</b></td><td>Duplicate selection</td></tr>
 <tr><td><b>Arrow keys</b></td><td>Nudge (hold Shift for fine moves)</td></tr>
-<tr><td><b>] / [</b></td><td>Bring to front / send to back</td></tr>
+<tr><td><b>] / [</b></td><td>Bring to front / send to back (boxes, notes, boundaries and arrows)</td></tr>
+<tr><td><b>Ctrl+] / Ctrl+[</b></td><td>Bring forward / send backward one step, past the next thing it overlaps</td></tr>
+<tr><td><b>Alt+click</b></td><td>Pick from a list of everything under the cursor (hover to see each one); Shift+Alt+click adds to the selection</td></tr>
 <tr><td><b>Double-click board</b></td><td>New box there</td></tr>
 <tr><td><b>Drag an arrow</b></td><td>Hand-route it like a PCB trace: drag a straight run to slide it, drag a bend to move it</td></tr>
 <tr><td><b>Double-click an arrow</b></td><td>Add a bend there (double-click a bend to remove it)</td></tr>
@@ -834,7 +848,8 @@ SHORTCUTS_HTML = """
 <tr><td><b>Select an arrow → Line</b></td><td>Solid, dashed or dotted (boundary borders too)</td></tr>
 <tr><td><b>Drag a boundary's title</b></td><td>Move it with everything inside; right-click it to make a Gantt section</td></tr>
 <tr><td><b>Drag a boundary's edge / corner</b></td><td>Reshape it (edges stay straight): drag an edge's middle dot or double-click an edge to split it into two, double-click a corner to remove it</td></tr>
-<tr><td><b>Esc</b></td><td>Clear a highlight</td></tr>
+<tr><td><b>Esc</b></td><td>Clear a highlight; press again to deselect (works wherever the keyboard focus is)</td></tr>
+<tr><td><b>Right-click a boundary → Highlight what's inside</b></td><td>Inside in blue, plus what feeds in (orange) and what it leads to (green)</td></tr>
 </table>
 <h3>View</h3>
 <table cellspacing=4>

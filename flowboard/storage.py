@@ -24,9 +24,10 @@ import os
 import shutil
 import sqlite3
 
-SCHEMA_VERSION = 8   # 2: sections, Gantt-only tasks; 3: due dates; 4: hand-routed arrows; 5: row order;
+SCHEMA_VERSION = 9   # 2: sections, Gantt-only tasks; 3: due dates; 4: hand-routed arrows; 5: row order;
                      # 6: parallel links and overlaps; 7: boundaries and line styles;
-                     # 8: custom boundary outlines
+                     # 8: custom boundary outlines; 9: arrows join the stacking order,
+                     #    boundary title position
 
 SCHEMA = """
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -53,7 +54,8 @@ CREATE TABLE nodes (
     show_dates TEXT NOT NULL DEFAULT 'default', -- dates on the box: default / show / hide
     gantt_row REAL,                         -- hand-set Gantt row position, NULL = automatic
     line TEXT NOT NULL DEFAULT 'solid',     -- boundary border style
-    outline TEXT NOT NULL DEFAULT '[]'      -- JSON corners of a custom boundary shape
+    outline TEXT NOT NULL DEFAULT '[]',     -- JSON corners of a custom boundary shape
+    align TEXT NOT NULL DEFAULT 'left'      -- boundary title: 'left', 'center' or 'right'
 );
 CREATE TABLE sections (
     id INTEGER PRIMARY KEY,
@@ -78,16 +80,17 @@ CREATE TABLE edges (
     points TEXT NOT NULL DEFAULT '[]',     -- JSON bend points of a hand-routed arrow
     link TEXT NOT NULL DEFAULT 'seq',      -- 'seq' = target follows source, 'par' = may run in parallel
     lag INTEGER NOT NULL DEFAULT 0,        -- working days; negative = allowed overlap
-    line TEXT NOT NULL DEFAULT 'auto'      -- 'auto', 'solid', 'dashed' or 'dotted'
+    line TEXT NOT NULL DEFAULT 'auto',     -- 'auto', 'solid', 'dashed' or 'dotted'
+    z REAL NOT NULL DEFAULT 0              -- stacking order, shared with the nodes
 );
 """
 
 NODE_COLS = ["id", "kind", "x", "y", "w", "h", "text", "color", "font_size", "z",
              "in_gantt", "start", "duration", "progress", "on_flow", "section",
-             "deadline", "show_dates", "row", "line", "outline"]
+             "deadline", "show_dates", "row", "line", "outline", "align"]
 BOOL_COLS = {"in_gantt", "on_flow"}
 EDGE_COLS = ["id", "src", "dst", "label", "color", "style", "dependency", "points", "link", "lag",
-             "line"]
+             "line", "z"]
 
 
 def save(data: dict, path: str) -> None:
@@ -159,6 +162,7 @@ def load(path: str) -> dict:
             n["row"] = n.pop("gantt_row", None)            # missing before version 5
             n.setdefault("line", "solid")                  # missing before version 7
             n["outline"] = json.loads(n.get("outline") or "[]")   # missing before version 8
+            n.setdefault("align", "left")                  # missing before version 9
             n["people"] = assign.get(n["id"], [])
             nodes.append(n)
         edges = []
@@ -169,8 +173,10 @@ def load(path: str) -> dict:
             e.setdefault("link", "seq")                         # missing before version 6
             e.setdefault("lag", 0)
             e.setdefault("line", "auto")                        # missing before version 7
+            e.setdefault("z", 0.0)                              # missing before version 9
             edges.append(e)
     finally:
         con.close()
     return {"next_id": meta.get("next_id", 1), "settings": settings,
+            "layered": version >= 9,       # older files get their stacking worked out
             "people": people, "sections": sections, "nodes": nodes, "edges": edges}

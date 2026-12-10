@@ -47,7 +47,9 @@ Clients understand a picture faster than a spreadsheet, and you need dates and p
 - **Solid, dashed or dotted** lines for any arrow or boundary border
 - **Line gaps** where arrows cross, and a clear break where an arrow passes a box it doesn't connect to
 - **+ on every side** of a box: links to the box next to it on that side, or makes a new same-size linked box there
-- **Highlight connections:** right-click a box to see what leads to it (orange) and what it leads to (green), with everything else faded
+- **Highlight connections:** right-click a box to see what leads to it (orange) and what it leads to (green), with everything else faded. Right-click a boundary to light up **what's inside** (blue) and what feeds into and out of it
+- **Front and back for everything:** boxes, notes, boundaries and arrows share one stacking order (] [ to front/back, Ctrl+] Ctrl+[ one step)
+- **Alt+click** to pick from everything under the cursor when things overlap, as in KiCad
 - **Shift-select**, filtered drag-selection (boxes, notes or arrows, by colour), and right-click *narrow / select similar*
 - Each box can show start and end dates, the due date and people, or hide them
 
@@ -87,7 +89,12 @@ Clients understand a picture faster than a spreadsheet, and you need dates and p
 
 | Date | Feature |
 |---|---|
-| 10 Dec 2026 | **Custom boundary outlines**: drag an edge to slide it, drag a corner, split an edge (middle dot or double-click) – edges stay straight |
+| 10 Dec 2026 | **Front / back ordering for everything**: boxes, notes, boundaries and arrows share one stacking order, with one-step forward/backward (Ctrl+] / Ctrl+[) |
+| 10 Dec 2026 | **Alt+click to pick overlapping things** from a list, as in KiCad (hover to see each one) |
+| 10 Dec 2026 | **Highlight what's inside a boundary**: inside in blue, plus what feeds in (orange) and what it leads to (green) |
+| 10 Dec 2026 | **Esc deselects** from anywhere in the window (first Esc clears a highlight) |
+| 10 Dec 2026 | **Boundary title position**: top left, centre or right |
+| 10 Dec 2026 | **Custom boundary outlines**: drag an edge to slide it, drag a corner, split an edge (middle dot or double-click). Edges stay straight and corners are rounded like arrow bends |
 | 10 Dec 2026 | **Full command list in the side panel** when nothing is selected, grouped and scrollable |
 | 10 Dec 2026 | **Boundaries / sub-sections** on the flowchart (Ctrl+G): labelled frames that carry their contents when moved, can be nested, and can become Gantt sections |
 | 10 Dec 2026 | **Dashed and dotted lines** for arrows and boundary borders |

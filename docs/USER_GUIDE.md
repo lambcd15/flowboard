@@ -76,6 +76,8 @@ Single-letter shortcuts only work while the board has focus. That means typing i
 ### Selecting
 
 * **Click** selects one item. **Shift+click** (or Ctrl+click) adds an item to the selection or takes it out again.
+* **Alt+click** where things overlap (as in KiCad) pops up a list of **everything under the cursor**, front to back: boxes, arrows, and any boundary you're inside. Hover an entry to see it outlined on the board, then click it to select it. **Shift+Alt+click** adds it to the selection instead. The right-click menu has the same list under *Select under cursor* whenever things overlap.
+* **Esc** deselects, wherever the keyboard focus is in the window. If a highlight is showing, the first Esc clears that and the second deselects. While typing, Esc finishes the text, and in a Gantt table cell it cancels the edit.
 * **Drag on empty board** to draw a selection box. **Shift+drag** adds to the current selection, and **Alt+drag** removes from it.
 * **Selection filter bar** (top-left of the board) sets what a selection box, and **Ctrl+A**, pick up:
   * **Boxes / Notes / Arrows** on or off
@@ -96,7 +98,7 @@ A boundary is a labelled, tinted frame drawn behind boxes to mark a sub-section 
 * **Ctrl+G** (or *Insert → Boundary / sub-section*, or right-click a selection → *Draw a boundary around the selection*) draws one around the selected boxes and notes, with room for its title. With nothing selected, it puts an empty one at the mouse. Type the title straight away. Double-click the title strip to rename it later.
 * **Move it** by dragging the **title strip** or its **border**. Everything wholly inside comes along, including smaller boundaries inside it and hand-routed arrows between those boxes. Arrow keys nudge it and its contents together.
 * **Inside it, the board works as normal:** click boxes, double-click to add a box, or drag-select. Boxes don't belong to a boundary permanently. Whatever sits fully inside it when you move it goes with it, so drag a box in or out to change that.
-* **Shape it** (select it first to see its handles). Edges always stay straight, so you can make L-shapes, notches or any outline that wraps the boxes you want:
+* **Shape it** (select it first to see its handles). Edges always stay straight and every corner is rounded like an arrow bend, so you can make L-shapes, notches or any outline that wraps the boxes you want:
   * **drag an edge** to slide it in or out (level edges stay level, on the grid if snapping is on);
   * **drag a corner** (the small squares) to move it. It clicks level with its neighbours when close;
   * **drag the dot in the middle of an edge**, or **double-click an edge**, to split it into two with a new corner;
@@ -104,11 +106,30 @@ A boundary is a labelled, tinted frame drawn behind boxes to mark a sub-section 
   * *Reset outline to a rectangle* (right-click, or the side panel) puts it back.
 
   Only what's wholly inside the shape counts as inside it, so a box in a cut-out corner stays put when you move the boundary. Each reshape is one undo step.
-* Boundaries can be **nested**, and smaller ones are always drawn on top of bigger ones.
+* Boundaries can be **nested**. A new boundary drawn inside another starts in front of it, and you can restack them like anything else (see *Front and back*).
 * **Colour** with **C** or the side panel's swatches. **Border** can be solid, dashed or dotted.
-* **Right-click** a boundary for **Make a Gantt section from this boundary** (its tasks go into a new section named after it), *Select everything inside* and *Rename*.
+* **Title** can sit **top left, top centre or top right** (side panel, or right-click → *Title position*).
+* **Right-click** a boundary for:
+  * **Highlight what's inside:** everything inside lights up **blue** and the rest fades. The default also shows what **feeds in** from outside (orange) and what it **leads to** outside (green), one arrow away. *Inside only* skips those.
+  * **Make a Gantt section from this boundary** (its tasks go into a new section named after it), *Select everything inside*, *Title position* and *Rename*.
 * **Deleting** a boundary deletes only the frame. The boxes inside stay.
 * Arrows can't start or end on a boundary, and arrows run straight over boundaries without gaps.
+
+### Front and back
+
+Boxes, notes, boundaries and arrows all share **one stacking order**, so anything can go in front of or behind anything else:
+
+| Key | Does |
+|---|---|
+| **]** / **[** | Bring to the very front / send to the very back |
+| **Ctrl+]** / **Ctrl+[** | One step: in front of / behind the next thing it overlaps |
+
+They're also in *Edit* and in the right-click **Order** menu. Each change is one undo step.
+
+* **New things** start in sensible places. Boxes and notes go in front of everything, arrows go just under the boxes, and boundaries go at the back (or just in front of a boundary they're drawn inside).
+* An **arrow in front of a box** runs straight across it. An arrow behind a box keeps the clear break where it passes it.
+* Where two arrows cross, the one **further back** gets the gap. Arrows on the same level keep the circuit-diagram rule: the horizontal run gets the gap.
+* Boards saved before this feature open looking exactly as they did.
 * The selection filter has a **Boundaries** button. A drag-selection only picks up a boundary when the selection box covers all of it.
 
 ### Highlighting connections

@@ -7,7 +7,7 @@ import os
 from PySide6.QtCore import QPoint, QSettings, Qt, QTimer
 from PySide6.QtGui import QAction, QCursor, QKeySequence
 from PySide6.QtPrintSupport import QPrintDialog, QPrinter
-from PySide6.QtWidgets import (QDockWidget, QFileDialog, QLabel, QMainWindow, QMenu,
+from PySide6.QtWidgets import (QAbstractItemDelegate, QAbstractItemView, QApplication, QDockWidget, QFileDialog, QLabel, QMainWindow, QMenu,
                                QMessageBox, QScrollArea, QTabWidget, QToolButton)
 
 from . import export
@@ -228,6 +228,7 @@ class MainWindow(QMainWindow):
         self._act(e, "&Delete", [QKeySequence("Delete"), QKeySequence("Backspace")],
                   S.delete_selected, board_only=True)
         self._act(e, "D&uplicate", "Ctrl+D", S.duplicate_selected, board_only=True)
+        self._act(e, "&Deselect / clear highlight", "Esc", self.escape)
         self._act(e, "Select &all (follows the selection filter)", "Ctrl+A",
                   lambda: S.select_where(lambda it: self.view.filter.accepts(self.project, it)),
                   board_only=True)
@@ -243,11 +244,10 @@ class MainWindow(QMainWindow):
         self._act(sel, "Show selection filter bar", None,
                   lambda on: self.view.filter_bar.setVisible(on), checkable=True).setChecked(True)
         e.addSeparator()
-        self._act(e, "Bring to &front", "]", lambda: self.project.bring_to_front(S.selected_node_ids()),
-                  board_only=True)
-        self._act(e, "Send to &back", "[",
-                  lambda: self.project.bring_to_front(S.selected_node_ids(), front=False),
-                  board_only=True)
+        self._act(e, "Bring to &front", "]", lambda: S.arrange("front"), board_only=True)
+        self._act(e, "Bring for&ward", "Ctrl+]", lambda: S.arrange("forward"), board_only=True)
+        self._act(e, "Send back&ward", "Ctrl+[", lambda: S.arrange("backward"), board_only=True)
+        self._act(e, "Send to &back", "[", lambda: S.arrange("back"), board_only=True)
         e.addSeparator()
         self._act(e, "Make Gantt &sections from selected boxes", None, self.sections_from_selection,
                   tip="Each selected heading box becomes a Gantt section holding every box below it")
@@ -509,6 +509,35 @@ class MainWindow(QMainWindow):
         w = open_window(path, near=self)
         w.view.zoom_fit()
         return w
+
+    def escape(self):
+        """Esc, wherever the keyboard focus is in this window: finish what's
+        in progress first, then clear a highlight, then deselect."""
+        S = self.scene
+        if self.tabs.currentWidget() is self.view:
+            if S.is_editing_text():
+                S.finish_text_edit(force=True)
+            elif S.connect_mode:
+                S.set_connect_mode(False)
+            elif S.highlight:
+                S.clear_highlight()
+            else:
+                S.clearSelection()
+            return
+        g = self.gantt
+        if g.table.state() == QAbstractItemView.EditingState:   # Esc cancels typing in a cell
+            ed = QApplication.focusWidget()
+            if ed is not None:
+                g.table.closeEditor(ed, QAbstractItemDelegate.RevertModelCache)
+            g.table.setFocus()
+            return
+        if g.chart.selected_link:
+            g.chart.selected_link = None
+            g.chart.update()
+        elif g.chart.highlight:
+            S.clear_highlight()
+        else:
+            g.table.selectionModel().clearSelection()
 
     def bring_to_front(self):
         if self.isMinimized():

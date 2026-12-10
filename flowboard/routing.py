@@ -367,12 +367,14 @@ def is_horizontal(a, b):
     return abs(a[1] - b[1]) < 0.5 and abs(a[0] - b[0]) >= 0.5
 
 
-def crossings(paths: dict) -> dict:
+def crossings(paths: dict, order: dict | None = None) -> dict:
     """{edge_id: [points]} -> {edge_id: [(x, y) where this arrow gets a gap]}.
 
-    At each crossing the horizontal run gets the gap (the vertical stays
-    solid, as on a circuit diagram); for other angles the older arrow
-    (lower id) gets it."""
+    `order` ({edge_id: z}) is the stacking order: where two arrows cross, the
+    one further back gets the gap.  Between arrows on the same level the
+    horizontal run gets the gap (the vertical stays solid, as on a circuit
+    diagram); for other angles the older arrow (lower id) gets it."""
+    order = order or {}
     gaps: dict = {k: [] for k in paths}
     boxes = {}
     for k, pts in paths.items():
@@ -391,8 +393,12 @@ def crossings(paths: dict) -> dict:
                     q = crossing(sa[0], sa[1], sb[0], sb[1])
                     if q is None:
                         continue
-                    ha, hb = is_horizontal(*sa), is_horizontal(*sb)
-                    under = a if (ha and not hb) else b if (hb and not ha) else a
+                    za, zb = order.get(a, 0), order.get(b, 0)
+                    if za != zb:
+                        under = a if za < zb else b
+                    else:
+                        ha, hb = is_horizontal(*sa), is_horizontal(*sb)
+                        under = a if (ha and not hb) else b if (hb and not ha) else a
                     gaps[under].append(q)
     return gaps
 
