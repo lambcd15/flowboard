@@ -274,6 +274,7 @@ Press **Ctrl+E** (Export) or **Ctrl+P** (Print), then choose:
 * **Page size and orientation.** Automatic picks landscape for wide content.
 * **Fit on one page**, or **Across pages at N%.** At 100%, the PDF prints at the same size as the screen at 100% zoom. Use it for wall charts on A4 sheets, or for A1/A0 at a print shop.
 * Title and date at the top (optional).
+* **Only highlighted or selected items.** Turn on a highlight (right-click a box → Highlight connections) or select some items first. The export then holds just those boxes, boundaries and arrows, shown as on screen and cropped to the area they cover. A selected boundary brings what is inside it, and arrows between chosen boxes come too. On the Gantt chart it keeps only those tasks and their section headers, with the dates narrowed to fit them.
 
 *File → Export tasks to CSV* writes ID, section, task, whether it's on the flowchart, people, dates, days, due date, days to spare, % done and dependencies. The file opens directly in Excel.
 

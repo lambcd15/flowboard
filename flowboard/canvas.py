@@ -1326,11 +1326,13 @@ class FlowScene(QGraphicsScene):
         * around any box it runs behind or along but isn't connected to,
           so it's obvious it doesn't connect there."""
         G, B = EdgeItem.GAP, EdgeItem.BOX_GAP
-        items = {eid: it for eid, it in self.edge_items.items() if len(it.pts) >= 2}
+        # hidden items (e.g. left out of a "highlighted only" export) don't break arrows
+        items = {eid: it for eid, it in self.edge_items.items()
+                 if len(it.pts) >= 2 and it.isVisible()}
         cross = routing.crossings({eid: it.pts for eid, it in items.items()},
                                   {eid: it.zValue() for eid, it in items.items()})
         rects = {nid: (n.scene_rect(), n.zValue()) for nid, n in self.node_items.items()
-                 if not isinstance(n, FrameItem)}       # arrows pass over boundaries freely
+                 if not isinstance(n, FrameItem) and n.isVisible()}   # arrows pass over boundaries freely
         for eid, it in items.items():
             gaps = [QRectF(x - G, y - G, 2 * G, 2 * G) for x, y in cross.get(eid, [])]
             bb = it._bounds

@@ -10,7 +10,7 @@ from __future__ import annotations
 import math
 from contextlib import contextmanager
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, timedelta
 from typing import Callable
 
 from PySide6.QtCore import QMarginsF, QRect, QRectF, QSize, Qt
@@ -45,6 +45,7 @@ class ExportOptions:
     scale: int = 100             # percent, for tile
     margin_mm: float = 10
     title: bool = True
+    only: tuple | None = None    # (node ids, edge ids): export just these, cropped to them
 
 
 # ---------------------------------------------------------------- sources
@@ -62,16 +63,93 @@ def _clean_scene(scene):
         scene.update()
 
 
-def flow_source(scene) -> Source:
+def focus_items(scene, gantt_tasks=()):
+    """What "only these items" means right now: the connection highlight if
+    one is on, otherwise what is selected (on the flowchart, or the tasks
+    picked in the Gantt table).  A selected boundary brings what's inside it,
+    and arrows between chosen boxes come too.
+    Returns (node ids, edge ids, description) or None if nothing is chosen."""
+    if scene.highlight:
+        nodes, edges = scene.highlighted_ids()
+        return set(nodes), set(edges), "highlighted"
+    nodes = set(scene.selected_node_ids()) | set(gantt_tasks)
+    edges = set(scene.selected_edge_ids())
+    for i in list(nodes):
+        nodes |= set(scene.frame_contents(i))
+    for e in scene.project.edges.values():
+        if e.id in edges:
+            nodes |= {e.src, e.dst}
+        elif e.src in nodes and e.dst in nodes:
+            edges.add(e.id)
+    if not nodes:
+        return None
+    return nodes, edges, "selected"
+
+
+@contextmanager
+def _only_items(scene, nodes, edges):
+    """Hide everything else while exporting."""
+    hidden = [it for i, it in scene.node_items.items() if i not in nodes and it.isVisible()]
+    hidden += [it for i, it in scene.edge_items.items() if i not in edges and it.isVisible()]
+    for it in hidden:
+        it.setVisible(False)
+    scene.compute_gaps()              # no gaps left where hidden boxes used to be
+    try:
+        with _clean_scene(scene):
+            yield
+    finally:
+        for it in hidden:
+            it.setVisible(True)
+        scene.compute_gaps()
+
+
+def flow_source(scene, only=None) -> Source:
     def draw(p, target, source):
         scene.render(p, target, source, Qt.KeepAspectRatio)
+    if only:
+        nodes, edges = only
+        r = QRectF()
+        for i in nodes:
+            if i in scene.node_items:
+                r |= scene.node_items[i].sceneBoundingRect()
+        for i in edges:
+            if i in scene.edge_items:
+                r |= scene.edge_items[i].sceneBoundingRect()
+        if not r.isNull():
+            return Source(r.adjusted(-20, -20, 20, 20), draw, lambda: _only_items(scene, nodes, edges))
     return Source(scene.content_rect(), draw, lambda: _clean_scene(scene))
 
 
-def gantt_source(project, highlight=None) -> Source:
+def _keep_only(project, layout, nodes):
+    """Cut a Gantt layout down to the given tasks (and the section headers
+    they sit under), with the dates narrowed to fit them."""
+    rows, keep_secs = [], set()
+    for kind, rid in layout.rows:
+        if kind == "t" and rid in nodes:
+            sec = project.nodes[rid].section
+            if sec is not None and sec not in keep_secs:
+                keep_secs.add(sec)
+                rows.append(("s", sec))
+            rows.append((kind, rid))
+    if not any(k == "t" for k, _ in rows):
+        return layout
+    layout.rows = rows
+    cal = project.calendar()
+    tasks = [i for k, i in rows if k == "t" and project.nodes[i].start]
+    if tasks:
+        first = min(cal.next_workday(project.nodes[i].start) for i in tasks) - timedelta(days=7)
+        first -= timedelta(days=first.weekday())            # start on a Monday
+        last = max(project.end_date(i) for i in tasks) + timedelta(days=7)
+        layout.first, layout.days = first, (last - first).days + 1
+    return layout
+
+
+def gantt_source(project, highlight=None, only=None) -> Source:
     s = project.settings
     gantt.set_text_scale(s.gantt_text_scale)
     layout = build_layout(project, s.gantt_day_width, pad_after=12)
+    if only:
+        layout = _keep_only(project, layout, only[0])
     gp = GanttPainter(project, layout, s.gantt_color_by, table=True)   # full, unclipped columns
     gp.hl = highlight                                     # show a connection highlight, if one is on
     w, h = gp.size()
@@ -89,12 +167,15 @@ def gantt_source(project, highlight=None) -> Source:
 
 
 def make_source(opts: ExportOptions, project, scene) -> Source:
-    return flow_source(scene) if opts.what == "flow" else gantt_source(project, scene.highlight)
+    if opts.what == "flow":
+        return flow_source(scene, opts.only)
+    return gantt_source(project, scene.highlight, opts.only)
 
 
 # ----------------------------------------------------------------- output
-def _title_text(project, what, page_info=""):
+def _title_text(project, what, page_info="", part=False):
     kind = "Flowchart" if what == "flow" else "Gantt chart"
+    kind += " (part)" if part else ""
     text = f"{project.settings.title}  —  {kind}  —  {date.today():%d %b %Y}"
     return text + (f"   ({page_info})" if page_info else "")
 
@@ -136,7 +217,7 @@ def render_pages(device, src: Source, opts: ExportOptions, project) -> int:
             target = QRectF(avail.x() + (avail.width() - src.rect.width() * k) / 2, avail.y(),
                             src.rect.width() * k, src.rect.height() * k)
             if opts.title:
-                _draw_title(p, QRectF(0, 0, W, head * 0.8), _title_text(project, opts.what), title_px)
+                _draw_title(p, QRectF(0, 0, W, head * 0.8), _title_text(project, opts.what, part=bool(opts.only)), title_px)
             src.draw(p, target, src.rect)
             pages = 1
         else:
@@ -154,7 +235,7 @@ def render_pages(device, src: Source, opts: ExportOptions, project) -> int:
                     if opts.title:
                         info = f"page {pages} of {rows * cols} · row {r + 1}, column {c + 1}"
                         _draw_title(p, QRectF(0, 0, W, head * 0.8),
-                                    _title_text(project, opts.what, info), title_px)
+                                    _title_text(project, opts.what, info, bool(opts.only)), title_px)
                     p.save()
                     p.setClipRect(target)
                     src.draw(p, target, source)
@@ -192,7 +273,7 @@ def export_svg(path: str, opts: ExportOptions, project, scene):
     ctx = src.prepare() if src.prepare else _null()
     with ctx:
         if opts.title:
-            _draw_title(p, QRectF(12, 0, w - 24, head), _title_text(project, opts.what), 15)
+            _draw_title(p, QRectF(12, 0, w - 24, head), _title_text(project, opts.what, part=bool(opts.only)), 15)
         src.draw(p, QRectF(0, head, src.rect.width(), src.rect.height()), src.rect)
     p.end()
 
@@ -205,7 +286,7 @@ def print_pages(printer, opts: ExportOptions, project, scene) -> int:
 class ExportDialog(QDialog):
     """Pick what to export, the format and the page setup."""
 
-    def __init__(self, project, current: str, printing=False, parent=None):
+    def __init__(self, project, current: str, printing=False, parent=None, focus=None):
         super().__init__(parent)
         self.project = project
         self.printing = printing
@@ -265,6 +346,19 @@ class ExportDialog(QDialog):
         self.title = QCheckBox("Add title and date at the top")
         self.title.setChecked(True)
         form.addRow(self.title)
+
+        self.focus = focus
+        if focus:
+            nodes, _, how = focus
+            label = f"Only the {len(nodes)} {how} item(s), cropped to them, shown as on screen"
+        else:
+            label = "Only highlighted or selected items (select some, or highlight connections, first)"
+        self.only = QCheckBox(label)
+        self.only.setEnabled(bool(focus))
+        self.only.setToolTip("Leave everything else out and crop to the chosen items"
+                             if focus else
+                             "Select items, or right-click a box → Highlight connections, first")
+        form.addRow(self.only)
         v.addLayout(form)
 
         bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
@@ -295,12 +389,14 @@ class ExportDialog(QDialog):
                              page=self.page.currentData(), orientation=self.orient.currentData(),
                              layout="fit" if self.r_fit.isChecked() else "tile",
                              scale=self.scale.value(), margin_mm=self.margin.value(),
-                             title=self.title.isChecked())
+                             title=self.title.isChecked(),
+                             only=self.focus[:2] if self.focus and self.only.isChecked() else None)
 
 
 def ask_export_path(parent, project, opts: ExportOptions, fmt: str, folder: str) -> str | None:
     base = "".join(c for c in project.settings.title if c.isalnum() or c in " -_").strip() or "board"
     kind = "flowchart" if opts.what == "flow" else "gantt"
+    kind += " - part" if opts.only else ""
     suggested = f"{folder}/{base} - {kind}.{fmt}"
     filt = "PDF files (*.pdf)" if fmt == "pdf" else "SVG images (*.svg)"
     path, _ = QFileDialog.getSaveFileName(parent, "Export", suggested, filt)

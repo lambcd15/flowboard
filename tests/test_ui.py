@@ -556,6 +556,56 @@ def test_gantt_export_has_full_width_table_columns(window, tmp_path):
     assert export.export_pdf(str(pdf), opts, p, window.scene) == 1
 
 
+def test_export_highlighted_only(window, tmp_path):
+    from flowboard import export
+    p, S = window.project, window.scene
+    nid = next(n.id for n in p.nodes.values() if n.text == "Build some 3D printed prototypes")
+    S.highlight_connections(nid, direct=True)
+    keep, _ = S.highlighted_ids()
+    focus = export.focus_items(S)
+    assert focus[2] == "highlighted"
+    only = focus[:2]
+    try:
+        full = export.flow_source(S).rect
+        part = export.flow_source(S, only).rect
+        assert part.width() * part.height() < full.width() * full.height()   # cropped
+        for i in keep:
+            assert part.contains(S.node_items[i].sceneBoundingRect())
+        g_full = export.gantt_source(p, S.highlight).rect
+        g_part = export.gantt_source(p, S.highlight, only).rect
+        assert g_part.height() < g_full.height() and g_part.width() <= g_full.width()
+        for what in ("flow", "gantt"):
+            opts = export.ExportOptions(what=what, only=only)
+            svg = tmp_path / f"{what}-hl.svg"
+            export.export_svg(str(svg), opts, p, S)
+            assert svg.read_text(encoding="utf-8").startswith("<?xml")
+            assert export.export_pdf(str(tmp_path / f"{what}-hl.pdf"), opts, p, S) == 1
+        assert all(it.isVisible() for it in S.all_items())   # board back to normal
+        assert S.highlight is not None
+    finally:
+        S.clear_highlight()
+
+
+def test_export_selected_only(window, tmp_path):
+    from flowboard import export
+    p, S = window.project, window.scene
+    S.clear_highlight()
+    assert export.focus_items(S) is None                     # nothing chosen: option greyed out
+    boxes = [n.id for n in p.nodes.values() if n.kind == "box" and n.id in S.node_items][:2]
+    S.select_ids(boxes, [])
+    try:
+        nodes, edges, how = export.focus_items(S)
+        assert how == "selected" and set(boxes) <= nodes
+        for e in edges:                                        # only arrows between chosen boxes
+            assert p.edges[e].src in nodes and p.edges[e].dst in nodes
+        opts = export.ExportOptions(what="flow", only=(nodes, edges))
+        export.export_svg(str(tmp_path / "sel.svg"), opts, p, S)
+        assert sorted(S.selected_node_ids()) == sorted(boxes)  # selection kept after export
+        assert all(it.isVisible() for it in S.all_items())
+    finally:
+        S.clearSelection()
+
+
 # ---------------------------------------------------------- multiple windows
 def test_multiple_windows(app, tmp_path):
     from flowboard import main_window as mw

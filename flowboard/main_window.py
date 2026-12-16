@@ -670,7 +670,8 @@ class MainWindow(QMainWindow):
 
     def export(self):
         current = "flow" if self.tabs.currentIndex() == 0 else "gantt"
-        dlg = export.ExportDialog(self.project, current, parent=self)
+        dlg = export.ExportDialog(self.project, current, parent=self,
+                                   focus=self._export_focus())
         if not dlg.exec():
             return
         opts, fmt = dlg.options(), dlg.format()
@@ -687,9 +688,15 @@ class MainWindow(QMainWindow):
         except OSError as err:
             QMessageBox.warning(self, APP, f"Export failed:\n{err}")
 
+    def _export_focus(self):
+        """Items for "export only these": the highlight, or the selection."""
+        tasks = self.gantt.selected_task_ids() if self.tabs.currentIndex() == 1 else ()
+        return export.focus_items(self.scene, tasks)
+
     def print_(self):
         current = "flow" if self.tabs.currentIndex() == 0 else "gantt"
-        dlg = export.ExportDialog(self.project, current, printing=True, parent=self)
+        dlg = export.ExportDialog(self.project, current, printing=True, parent=self,
+                                   focus=self._export_focus())
         if not dlg.exec():
             return
         printer = QPrinter(QPrinter.HighResolution)
