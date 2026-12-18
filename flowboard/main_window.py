@@ -10,7 +10,7 @@ from PySide6.QtPrintSupport import QPrintDialog, QPrinter
 from PySide6.QtWidgets import (QAbstractItemDelegate, QAbstractItemView, QApplication, QDockWidget, QFileDialog, QLabel, QMainWindow, QMenu,
                                QMessageBox, QScrollArea, QTabWidget, QToolButton)
 
-from . import export
+from . import clipboard, export
 from .canvas import FlowScene, FlowView
 from .gantt import GanttPage, one_line
 from .model import PALETTE, Project
@@ -227,6 +227,10 @@ class MainWindow(QMainWindow):
                   board_only=True)
         self._act(e, "&Delete", [QKeySequence("Delete"), QKeySequence("Backspace")],
                   S.delete_selected, board_only=True)
+        self._act(e, "Cu&t", "Ctrl+X", self.cut, board_only=True)
+        self._act(e, "&Copy (also as a large picture for Word / PowerPoint)", "Ctrl+C", self.copy,
+                  board_only=True)
+        self._act(e, "&Paste", "Ctrl+V", self.paste, board_only=True)
         self._act(e, "D&uplicate", "Ctrl+D", S.duplicate_selected, board_only=True)
         self._act(e, "&Deselect / clear highlight", "Esc", self.escape)
         self._act(e, "Select &all (follows the selection filter)", "Ctrl+A",
@@ -328,6 +332,38 @@ class MainWindow(QMainWindow):
     def status(self, msg: str):
         if msg:
             self.statusBar().showMessage(msg, 6000)
+
+    # ------------------------------------------------------ copy and paste
+    def copy(self) -> int:
+        if self.scene.is_editing_text():
+            return 0
+        n = clipboard.copy_selection(self.scene)
+        self._pastes = 0
+        if n:
+            self.status(f"Copied {n} item(s). Ctrl+V pastes them on any board; "
+                        "in Word or PowerPoint they paste as a picture.")
+        else:
+            self.status("Select boxes, notes or boundaries to copy.")
+        return n
+
+    def cut(self):
+        if self.copy():
+            S = self.scene
+            nodes, edges = clipboard.chosen_items(S)
+            self.project.delete(nodes, edges | set(S.selected_edge_ids()))
+
+    def paste(self):
+        if self.scene.is_editing_text():
+            return
+        if not clipboard.can_paste():
+            self.status("Nothing to paste. Copy some flowchart items first (Ctrl+C).")
+            return
+        v = self.view
+        pos = v.viewport().mapFromGlobal(QCursor.pos())
+        self._pastes = getattr(self, "_pastes", 0) + 1
+        at = v.mapToScene(pos) if v.viewport().rect().contains(pos) else None
+        new = clipboard.paste(self.scene, at, offset=30 * self._pastes)
+        self.status(f"Pasted {len(new)} item(s).")
 
     def edit_text(self):
         ids = self.scene.selected_node_ids()

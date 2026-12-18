@@ -1107,3 +1107,45 @@ def test_boundary_title_can_sit_left_centre_or_right(app):
     q = Project()
     q.open(path)
     assert q.nodes[f.id].align == "right"
+
+
+def test_copy_paste_between_boards_and_as_picture(window, app):
+    from PySide6.QtGui import QGuiApplication
+    from flowboard import clipboard
+    from flowboard.canvas import FlowScene
+    from flowboard.model import Project
+    p, S = window.project, window.scene
+    boxes = [n.id for n in p.nodes.values() if n.kind == "box" and n.id in S.node_items
+             and n.people][:1]
+    boxes += [n.id for n in p.nodes.values() if n.kind == "box" and n.id in S.node_items
+              and n.id not in boxes][:2]
+    S.select_ids(boxes, [])
+    inner = {e.id for e in p.edges.values() if e.src in boxes and e.dst in boxes}
+    try:
+        assert window.copy() == len(boxes)
+        data = QGuiApplication.clipboard().mimeData()
+        assert data.hasImage() and data.hasFormat("image/svg+xml")
+        img = data.imageData()
+        rect = S.node_items[boxes[0]].sceneBoundingRect()
+        assert img.width() >= 2 * rect.width()                 # bigger than on screen
+        assert sorted(S.selected_node_ids()) == sorted(boxes)  # selection kept
+
+        n_before, e_before = len(p.nodes), len(p.edges)
+        window.paste()                                          # same board
+        assert len(p.nodes) == n_before + len(boxes)
+        assert len(p.edges) == e_before + len(inner)
+        p.undo()
+        assert len(p.nodes) == n_before
+
+        other = Project()                                       # another board
+        scene2 = FlowScene(other)
+        new = clipboard.paste(scene2)
+        assert len(new) == len(boxes) and len(other.edges) == len(inner)
+        texts = sorted(other.nodes[i].text for i in new)
+        assert texts == sorted(p.nodes[i].text for i in boxes)
+        first = p.nodes[boxes[0]]
+        if first.people:                                         # people come across by name
+            names = {pp.name for pp in other.people.values()}
+            assert p.people[first.people[0]].name in names
+    finally:
+        S.clearSelection()

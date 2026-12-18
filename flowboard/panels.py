@@ -785,7 +785,7 @@ Hover a box, click a side's <b>+</b> (or <b>Ctrl+arrow</b>) to grow the flow<br>
 Select an arrow to set it <b>solid, dashed or dotted</b><br><br>
 <b>Edit</b><br>
 <b>Enter / F2</b> edit text · <b>Esc</b> finish<br>
-<b>C</b> colour · <b>Del</b> delete · <b>Ctrl+D</b> duplicate<br>
+<b>C</b> colour · <b>Del</b> delete · <b>Ctrl+D</b> duplicate · <b>Ctrl+C / X / V</b> copy / cut / paste<br>
 <b>Arrow keys</b> nudge (Shift for fine)<br>
 <b>] / [</b> to front / back · <b>Ctrl+] / Ctrl+[</b> one step forward / back (boxes, arrows, boundaries)<br>
 <b>Ctrl+Z / Ctrl+Y</b> undo / redo<br><br>
@@ -832,6 +832,8 @@ SHORTCUTS_HTML = """
 <tr><td><b>Esc / Ctrl+Enter</b></td><td>Finish typing</td></tr>
 <tr><td><b>Del</b></td><td>Delete selection</td></tr>
 <tr><td><b>Ctrl+D</b></td><td>Duplicate selection</td></tr>
+<tr><td><b>Ctrl+C / Ctrl+X</b></td><td>Copy / cut the selection: pastes into any Flowboard window, or into Word, PowerPoint or Outlook as a large, sharp picture</td></tr>
+<tr><td><b>Ctrl+V</b></td><td>Paste copied items at the mouse (or just below the originals)</td></tr>
 <tr><td><b>Arrow keys</b></td><td>Nudge (hold Shift for fine moves)</td></tr>
 <tr><td><b>] / [</b></td><td>Bring to front / send to back (boxes, notes, boundaries and arrows)</td></tr>
 <tr><td><b>Ctrl+] / Ctrl+[</b></td><td>Bring forward / send backward one step, past the next thing it overlaps</td></tr>

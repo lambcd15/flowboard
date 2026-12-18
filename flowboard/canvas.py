@@ -2432,6 +2432,17 @@ class FlowView(QGraphicsView):
             m.addAction("Clear highlight\tEsc", S.clear_highlight)
         m.addSeparator()
         m.addAction("Invert selection", S.invert_selection)
+        from . import clipboard                         # here: clipboard -> export -> gantt -> canvas
+        if sel:
+            m.addSeparator()
+            m.addAction("Copy (also as a picture for Word / PowerPoint)\tCtrl+C",
+                        lambda: S.message.emit(f"Copied {clipboard.copy_selection(S)} item(s)."))
+        if clipboard.can_paste():
+            if not sel:
+                m.addSeparator()
+            at = self.mapToScene(e.pos())
+            m.addAction("Paste here\tCtrl+V",
+                        lambda: S.message.emit(f"Pasted {len(clipboard.paste(S, at))} item(s)."))
         if sel:
             m.addSeparator()
             order = m.addMenu("Order")

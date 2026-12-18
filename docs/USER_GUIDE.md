@@ -63,6 +63,7 @@ The icon files (SVG source, PNGs, `flowboard.ico` for Windows and `flowboard.icn
 | **C** | Colour menu, then press 1–9 |
 | **Enter / F2**, double-click | Edit a box's text. Press **Esc** or **Ctrl+Enter** (or click away) to finish. |
 | **Del** | Delete. **Ctrl+D** duplicates. **Arrow keys** nudge (hold Shift for fine moves). |
+| **Ctrl+C / Ctrl+X / Ctrl+V** | Copy, cut and paste. Pastes at the mouse, into this board or any other Flowboard window. A copy also pastes into Word, PowerPoint, Outlook or Teams as a large, sharp picture of the items as they look on the board. |
 | **] / [** | Bring to front / send to back |
 | **Ctrl+wheel** | Zoom at the mouse. **F** fits everything on screen, **Ctrl+0** returns to 100%. **Ctrl+= / Ctrl+−** and the **− / +** buttons beside the zoom % in the status bar step 5% at a time (hold a button to keep going). |
 | **Space+drag** / middle-drag | Pan |
