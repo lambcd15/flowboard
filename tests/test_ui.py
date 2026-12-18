@@ -1149,3 +1149,11 @@ def test_copy_paste_between_boards_and_as_picture(window, app):
             assert p.people[first.people[0]].name in names
     finally:
         S.clearSelection()
+        # Leave nothing behind for Qt to tear down after the app has gone:
+        # on Linux (offscreen) a picture left on the clipboard, or a stray
+        # scene, crashes Python as it exits (exit code 139 on CI).
+        QGuiApplication.clipboard().clear()
+        if "scene2" in locals():
+            scene2.clear()
+            del scene2
+        app.processEvents()
