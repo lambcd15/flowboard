@@ -7,7 +7,8 @@ SQLite tool (e.g. "DB Browser for SQLite") or queried from Python:
     people(id, name, color)
     nodes(id, kind, x, y, w, h, text, color, font_size, z,
           in_gantt, start_date, duration, progress, on_flow, section_id,
-          deadline, show_dates, gantt_row)
+          deadline, show_dates, gantt_row, line, outline, align,
+          status, done_on, priority, labels, checklist, notes)
     sections(id, name, color, collapsed, sort_order)   Gantt sections
     node_people(node_id, person_id)       who is assigned to which box
     edges(id, src, dst, label, color, style, dependency, points, link, lag)
@@ -24,10 +25,11 @@ import os
 import shutil
 import sqlite3
 
-SCHEMA_VERSION = 9   # 2: sections, Gantt-only tasks; 3: due dates; 4: hand-routed arrows; 5: row order;
+SCHEMA_VERSION = 10  # 2: sections, Gantt-only tasks; 3: due dates; 4: hand-routed arrows; 5: row order;
                      # 6: parallel links and overlaps; 7: boundaries and line styles;
                      # 8: custom boundary outlines; 9: arrows join the stacking order,
-                     #    boundary title position
+                     #    boundary title position; 10: task tracking (status, priority,
+                     #    labels, checklist, notes)
 
 SCHEMA = """
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -55,7 +57,13 @@ CREATE TABLE nodes (
     gantt_row REAL,                         -- hand-set Gantt row position, NULL = automatic
     line TEXT NOT NULL DEFAULT 'solid',     -- boundary border style
     outline TEXT NOT NULL DEFAULT '[]',     -- JSON corners of a custom boundary shape
-    align TEXT NOT NULL DEFAULT 'left'      -- boundary title: 'left', 'center' or 'right'
+    align TEXT NOT NULL DEFAULT 'left',     -- boundary title: 'left', 'center' or 'right'
+    status TEXT NOT NULL DEFAULT 'todo',    -- 'todo', 'doing' or 'done'
+    done_on TEXT,                           -- ISO date it was ticked off, or NULL
+    priority TEXT NOT NULL DEFAULT 'medium',-- 'urgent', 'important', 'medium' or 'low'
+    labels TEXT NOT NULL DEFAULT '[]',      -- JSON list of label names
+    checklist TEXT NOT NULL DEFAULT '[]',   -- JSON [[text, done], ...]
+    notes TEXT NOT NULL DEFAULT ''          -- longer description
 );
 CREATE TABLE sections (
     id INTEGER PRIMARY KEY,
@@ -87,7 +95,9 @@ CREATE TABLE edges (
 
 NODE_COLS = ["id", "kind", "x", "y", "w", "h", "text", "color", "font_size", "z",
              "in_gantt", "start", "duration", "progress", "on_flow", "section",
-             "deadline", "show_dates", "row", "line", "outline", "align"]
+             "deadline", "show_dates", "row", "line", "outline", "align",
+             "status", "done_on", "priority", "labels", "checklist", "notes"]
+JSON_COLS = {"outline", "labels", "checklist"}      # stored as JSON text
 BOOL_COLS = {"in_gantt", "on_flow"}
 EDGE_COLS = ["id", "src", "dst", "label", "color", "style", "dependency", "points", "link", "lag",
              "line", "z"]
@@ -112,7 +122,7 @@ def save(data: dict, path: str) -> None:
                          for s in data.get("sections", [])])
         for n in data["nodes"]:
             con.execute(f"INSERT INTO nodes VALUES ({','.join('?' * len(NODE_COLS))})",
-                        [int(n[c]) if c in BOOL_COLS else json.dumps(n[c]) if c == "outline"
+                        [int(n[c]) if c in BOOL_COLS else json.dumps(n[c]) if c in JSON_COLS
                          else n[c] for c in NODE_COLS])
             con.executemany("INSERT INTO node_people VALUES (?, ?)",
                             [(n["id"], pid) for pid in n["people"]])
@@ -161,8 +171,13 @@ def load(path: str) -> dict:
             n.setdefault("show_dates", "default")
             n["row"] = n.pop("gantt_row", None)            # missing before version 5
             n.setdefault("line", "solid")                  # missing before version 7
-            n["outline"] = json.loads(n.get("outline") or "[]")   # missing before version 8
+            for c in JSON_COLS:                            # outline: version 8, rest: 10
+                n[c] = json.loads(n.get(c) or "[]")
             n.setdefault("align", "left")                  # missing before version 9
+            # status, done_on, priority, notes: missing before version 10; the
+            # model fills in defaults (and treats 100% done as Completed)
+            if "status" not in n and n.get("progress", 0) >= 100:
+                n["status"] = "done"
             n["people"] = assign.get(n["id"], [])
             nodes.append(n)
         edges = []

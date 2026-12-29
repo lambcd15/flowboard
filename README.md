@@ -70,6 +70,11 @@ Clients understand a picture faster than a spreadsheet, and you need dates and p
 </tr>
 </table>
 
+### Tasks and progress (Planner-style)
+- **Tick tasks off** on the flowchart (click the circle on a box, or press **X**) or in the Gantt's **Done** column. Progress shows as *Not started*, *In progress* or *Completed*, kept in step with % done, and the date each task was completed is recorded
+- **Priority** (Urgent, Important, Medium, Low) as a badge on the box
+- Coloured **labels** shared across the board, a **checklist** inside each task, and **notes**
+
 <p align="center">
   <img src="docs/images/gantt.png" alt="Gantt page with collapsible sections, a late task hatched in red and due-date flags" width="100%">
   <br><em>Sections, a task that will miss its due date (hatched), and the toolbar warnings.</em>
@@ -89,6 +94,7 @@ Clients understand a picture faster than a spreadsheet, and you need dates and p
 
 | Date | Feature |
 |---|---|
+| 29 Dec 2026 | **Tick tasks off** with Planner-style progress (Not started, In progress, Completed), plus **priority**, coloured **labels**, **checklists** and **notes** on every task |
 | 10 Dec 2026 | **Front / back ordering for everything**: boxes, notes, boundaries and arrows share one stacking order, with one-step forward/backward (Ctrl+] / Ctrl+[) |
 | 10 Dec 2026 | **Alt+click to pick overlapping things** from a list, as in KiCad (hover to see each one) |
 | 10 Dec 2026 | **Highlight what's inside a boundary**: inside in blue, plus what feeds in (orange) and what it leads to (green) |
@@ -210,6 +216,7 @@ The two pages never talk to each other directly. Both edit the `Project`, and bo
 | `flowboard/layout.py` | Layered layout when Gantt tasks are put on the flowchart |
 | `flowboard/storage.py` | Crash-safe SQLite save/load, schema versions |
 | `flowboard/canvas.py` | The board: items, zoom, pan, keyboard, selection |
+| `flowboard/tracking.py` | Progress, priority, labels, checklist and notes editors, and the labels dialog |
 | `flowboard/gantt.py` | Gantt table, interactive chart, the painter shared with export |
 | `flowboard/export.py` | PDF/SVG/print, fit to one page or across pages |
 

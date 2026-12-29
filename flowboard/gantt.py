@@ -32,7 +32,8 @@ from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QColorDialog, QComb
                                QPushButton, QScrollArea, QSizePolicy, QSpinBox, QSplitter,
                                QStyledItemDelegate, QTableView, QToolTip, QVBoxLayout, QWidget)
 
-from .canvas import HL_DIM, HL_DOWN, HL_IN, HL_ORIGIN, HL_UP, highlight_role, px_font
+from .canvas import (HL_DIM, HL_DOWN, HL_IN, HL_ORIGIN, HL_UP, draw_status, highlight_role,
+                     px_font)
 from .model import Project
 from .panels import PeopleDialog, PeoplePicker, from_qdate, swatch_icon, to_qdate
 
@@ -514,9 +515,14 @@ class GanttPainter:
                 p.setPen(Qt.NoPen)
                 p.setBrush(QColor(dk.red(), dk.green(), dk.blue(), 170))
                 p.drawRoundedRect(done, 4, 4)
+            if n.done:                      # ticked off: a green tick at the end of the bar
+                r = min(S(6), rect.height() / 2 - 1)
+                draw_status(p, QPointF(rect.right() - r - 3, rect.center().y()), "done", r)
             names = self.project.person_names(n.people)
             label = ", ".join(names)
-            if n.progress:
+            if n.done:
+                label = ("✓ " + (f"{n.done_on:%d %b}" if n.done_on else "done") + "  " + label).strip()
+            elif n.progress:
                 label = f"{n.progress}%  {label}".strip()
             if label and n.deadline and not late:
                 # keep the label clear of the due-date flag
@@ -1064,7 +1070,7 @@ class GanttChart(QWidget):
 COLS = ["ID", "Task", "People", "Start", "Days", "End", "Due", "Done", "Depends on"]
 C_ID, C_TASK, C_PEOPLE, C_START, C_DAYS, C_END, C_DUE, C_DONE, C_DEPS = range(9)
 BASE_COL_WIDTHS = {C_ID: 40, C_TASK: 230, C_PEOPLE: 120, C_START: 100, C_DAYS: 44,
-                   C_END: 100, C_DUE: 104, C_DONE: 50, C_DEPS: 80}
+                   C_END: 100, C_DUE: 104, C_DONE: 74, C_DEPS: 80}
 
 
 class GanttTableModel(QAbstractTableModel):
@@ -1106,6 +1112,8 @@ class GanttTableModel(QAbstractTableModel):
         c = index.column()
         if kind == "s":
             return f | Qt.ItemIsEditable if c == C_TASK else f
+        if c == C_DONE:
+            return f | Qt.ItemIsEditable | Qt.ItemIsUserCheckable     # tick box + % complete
         return f if c in (C_ID, C_PEOPLE) else f | Qt.ItemIsEditable
 
     def predecessors(self, nid) -> list[int]:
@@ -1163,6 +1171,8 @@ class GanttTableModel(QAbstractTableModel):
                 return n.progress
             if c == C_DEPS:
                 return ", ".join(map(str, self.predecessors(rid)))
+        if role == Qt.CheckStateRole and c == C_DONE:
+            return Qt.Checked if n.done else Qt.Unchecked
         if role == Qt.DecorationRole and c == C_TASK:
             col = n.color if n.color.upper() != "#FFFFFF" else "#CBD5E1"
             return swatch_icon(col, 10)
@@ -1181,9 +1191,12 @@ class GanttTableModel(QAbstractTableModel):
                 return QColor(CONFLICT)
             if (not n.start and c in (C_START, C_END)) or c == C_ID:
                 return QColor(MUTED)
-        if role == Qt.FontRole and c == C_TASK and not n.on_flow:
+        if role == Qt.ForegroundRole and c == C_TASK and n.done:
+            return QColor(MUTED)
+        if role == Qt.FontRole and c == C_TASK and (not n.on_flow or n.done):
             f = QFont()
-            f.setItalic(True)       # italic = Gantt-only (not on the flowchart)
+            f.setItalic(not n.on_flow)  # italic = Gantt-only (not on the flowchart)
+            f.setStrikeOut(n.done)      # struck through = ticked off
             return f
         if role == Qt.ToolTipRole:
             if c == C_START and rid in self.conflict_ids:
@@ -1194,6 +1207,10 @@ class GanttTableModel(QAbstractTableModel):
                                            "parallel to allow it without a flag.")
             if c == C_PEOPLE:
                 return "Double-click to assign people"
+            if c == C_DONE:
+                done = f"Completed {n.done_on:%a %d %b %y}" if n.done and n.done_on else \
+                    {"todo": "Not started", "doing": "In progress"}.get(n.status, "")
+                return done + "\nTick to mark complete · double-click to type a %"
             if c == C_TASK:
                 return one_line(n.text) + ("" if n.on_flow else "\n(Gantt-only – not on the flowchart)")
             if c == C_START and not n.start:
@@ -1250,6 +1267,12 @@ class GanttTableModel(QAbstractTableModel):
         return None
 
     def setData(self, index, value, role=Qt.EditRole):
+        if role == Qt.CheckStateRole and index.isValid() and index.column() == C_DONE:
+            kind, rid = self.rows[index.row()]
+            if kind == "t":
+                checked = value in (Qt.Checked, Qt.Checked.value, 2)
+                self.project.set_done([rid], checked)
+            return True
         if role != Qt.EditRole or not index.isValid():
             return False
         kind, rid = self.rows[index.row()]

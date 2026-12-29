@@ -385,3 +385,59 @@ def test_auto_schedule_respects_overlap(project):
     project.add_edge(a.id, b.id, lag=-1)
     project.auto_schedule(MON)
     assert project.nodes[b.id].start == FRI                     # starts on a's last day
+
+
+# ---------------------------------------------------------------- task tracking
+from flowboard.model import Project  # noqa: E402  (after the Qt platform is set)
+
+
+def test_ticking_off_keeps_status_progress_and_done_date_in_step():
+    from datetime import date
+    p = Project()
+    t = p.add_node("box", 0, 0, text="Weld frame")
+    assert t.status == "todo" and t.progress == 0 and t.done_on is None
+    p.set_done([t.id])
+    assert t.status == "done" and t.progress == 100 and t.done_on == date.today()
+    p.set_done([t.id], False)
+    assert t.status == "todo" and t.progress == 0 and t.done_on is None
+    p.update_node(t.id, progress=40)
+    assert t.status == "doing"
+    p.update_node(t.id, progress=100)
+    assert t.status == "done" and t.done_on == date.today()
+    p.update_node(t.id, status="doing")                       # un-tick a finished task
+    assert t.progress == 50 and t.done_on is None
+    p.undo()
+    assert p.nodes[t.id].status == "done"          # undo rebuilds the task objects
+
+
+def test_labels_priority_checklist_and_notes_save_and_load(tmp_path):
+    p = Project()
+    t = p.add_node("box", 0, 0, text="Order steel")
+    p.add_label("Purchasing")
+    p.add_label("Urgent client")
+    assert len({c for _, c in p.settings.labels}) == 2        # each label gets its own colour
+    p.update_node(t.id, labels=["Purchasing", "Purchasing", "Urgent client"], priority="urgent",
+                  checklist=[["Get quote", True], ["Raise PO", False]], notes="Grade 350")
+    assert t.labels == ["Purchasing", "Urgent client"]
+    p.rename_label("Purchasing", "Buying")
+    assert t.labels == ["Buying", "Urgent client"]
+    p.set_labels([["Buying", "#16A34A"]])                     # removing a label takes it off tasks
+    assert t.labels == ["Buying"] and p.label_color("Buying") == "#16A34A"
+    p.set_done([t.id])
+    path = str(tmp_path / "t.flow")
+    p.save(path)
+    q = Project()
+    q.open(path)
+    u = q.nodes[t.id]
+    assert (u.labels, u.priority, u.checklist, u.notes, u.status, u.done_on) == \
+           (["Buying"], "urgent", [["Get quote", True], ["Raise PO", False]], "Grade 350",
+            "done", t.done_on)
+    assert q.settings.labels == [["Buying", "#16A34A"]]
+
+
+def test_old_files_count_100_percent_tasks_as_done():
+    p = Project()
+    p._load_dict({"next_id": 3, "settings": {}, "people": [], "sections": [],
+                  "nodes": [dict(id=1, kind="box", progress=100, status="done"),
+                            dict(id=2, kind="box", progress=30)], "edges": []})
+    assert p.nodes[1].done and p.nodes[2].status == "todo"
