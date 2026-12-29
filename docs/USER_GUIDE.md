@@ -266,6 +266,20 @@ The **ID** column is each task's permanent number.
 * **Parallel links** are shown in the Gantt as teal dotted start-to-start connectors. They keep the row order but never move dates.
 * A loop of links can't be scheduled, and the toolbar says where it was broken. Set that arrow to *Drawing only*.
 
+### Tasks and progress
+
+Every task (a box in the Gantt, or a Gantt-only task) can be tracked as in Microsoft Planner:
+
+* **Tick it off:** click the **circle** in the top-left corner of the box, press **X** with boxes selected, or tick the **Done** column in the Gantt. Ticking a task off sets it to *Completed* at 100% and records today's date. Clicking again un-ticks it.
+* **Progress** has three states, set in the side panel under *Progress and details*: an empty circle for *Not started*, a half-filled one for *In progress*, and a green tick for *Completed*. It keeps in step with **% done**: anything above 0% is *In progress*, and 100% is *Completed*.
+* **Priority:** *Urgent* (red **!!**), *Important* (orange **!**), *Medium* (no badge) or *Low* (blue **↓**), shown in the top-right corner of the box.
+* **Labels:** coloured tags shared across the whole board, drawn as small bars along the top of the box. In the side panel, click a label to put it on or take it off, or type a new one and press Enter. Rename, recolour and delete labels with *Edit…* there, or with *Edit → Labels…*. Deleting a label takes it off every task.
+* **Checklist:** small steps inside one task. Type an item and press Enter to add it. Tick items as you go, double-click to reword one, and select one and press Delete to remove it. The box shows ☑ 1/3.
+* **Notes:** a longer description, for things like part numbers, links or what the client asked for.
+* Finished tasks are **struck through** on the flowchart and in the Gantt table, and their Gantt bar ends with a green tick and the date.
+* With several tasks selected, progress, priority and labels change for all of them at once.
+* Turn the marks off with *View → Show tick boxes, priority and labels on boxes*. The information stays, it just isn't drawn.
+
 ### Export and print
 
 Press **Ctrl+E** (Export) or **Ctrl+P** (Print), then choose:
@@ -292,7 +306,7 @@ A `.flow` file is an SQLite database. You can open it with the free *DB Browser 
 
 | Table | Contents |
 |---|---|
-| `nodes` | Boxes, notes and Gantt-only tasks: position, size, text, colour, `start_date`, `duration` (working days), `progress`, `in_gantt`, `on_flow` (0 = Gantt-only), `section_id`, `deadline` (due date), `show_dates`, `gantt_row` (hand-set row order) |
+| `nodes` | Boxes, notes and Gantt-only tasks: position, size, text, colour, `start_date`, `duration` (working days), `progress`, `in_gantt`, `on_flow` (0 = Gantt-only), `section_id`, `deadline` (due date), `show_dates`, `gantt_row` (hand-set row order), `status` (todo / doing / done), `done_on`, `priority`, `labels` and `checklist` (JSON), `notes` |
 | `sections` | Gantt sections: name, colour, `collapsed`, `sort_order` |
 | `edges` | Arrows: `src` → `dst` node ids, label, colour, route style, `dependency` flag, `points` (JSON bends of a hand-routed arrow) |
 | `people` | Name and colour |
@@ -338,6 +352,7 @@ The tests cover working-day maths, dependency ordering and loops, auto-schedulin
 | `flowboard/storage.py` | SQLite save/load |
 | `flowboard/canvas.py` | Flowchart board: boxes, notes, arrows, zoom, pan, keyboard |
 | `flowboard/panels.py` | Properties panel, people, settings and shortcut dialogs |
+| `flowboard/tracking.py` | Progress, priority, labels, checklist and notes editors, and the labels dialog |
 | `flowboard/gantt.py` | Gantt table, interactive chart, and the painter shared with export |
 | `flowboard/layout.py` | Auto-layout used when Gantt tasks are put on the flowchart (pure Python) |
 | `flowboard/export.py` | PDF/SVG/print with page sizes, fit or tiled |

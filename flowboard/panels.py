@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (QCheckBox, QColorDialog, QComboBox, QDateEdit, QD
                                QTextBrowser, QToolButton, QVBoxLayout, QWidget)
 
 from .model import BOX_SIZES, EDGE_STYLES, LINE_STYLES, PALETTE, PEOPLE_COLORS, TITLE_ALIGN, Project
+from .tracking import TrackingBox
 
 
 def swatch_icon(color: str, size=14) -> QIcon:
@@ -275,6 +276,9 @@ class PropertiesPanel(QWidget):
         off.clicked.connect(lambda: self._set_nodes(on_flow=False, in_gantt=True))
         g.addRow(off)
         v.addWidget(self.sched_box)
+        # progress, priority, labels, checklist, notes (Planner-style)
+        self.tracking = TrackingBox(self.project)
+        v.addWidget(self.tracking)
         v.addStretch()
         return page
 
@@ -420,8 +424,11 @@ class PropertiesPanel(QWidget):
         self.size_row_widget.setEnabled(is_box)
         self.size_row_widget.setVisible(not is_frame)
         self.sched_box.setVisible(is_box)
+        self.tracking.setVisible(is_box)
         if not is_box:
             return
+        self.tracking.set_tasks([i for i in self.scene.selected_node_ids()
+                                 if self.project.nodes[i].kind == "box"] or [n.id])
         self.in_gantt.setChecked(n.in_gantt)
         for w in (self.has_start, self.start_edit, self.duration, self.progress, self.people_list,
                   self.has_due, self.box_dates):
@@ -786,6 +793,7 @@ Select an arrow to set it <b>solid, dashed or dotted</b><br><br>
 <b>Edit</b><br>
 <b>Enter / F2</b> edit text · <b>Esc</b> finish<br>
 <b>C</b> colour · <b>Del</b> delete · <b>Ctrl+D</b> duplicate · <b>Ctrl+C / X / V</b> copy / cut / paste<br>
+<b>X</b> tick off / un-tick · click a box's <b>circle</b> to tick it<br>
 <b>Arrow keys</b> nudge (Shift for fine)<br>
 <b>] / [</b> to front / back · <b>Ctrl+] / Ctrl+[</b> one step forward / back (boxes, arrows, boundaries)<br>
 <b>Ctrl+Z / Ctrl+Y</b> undo / redo<br><br>
@@ -832,6 +840,7 @@ SHORTCUTS_HTML = """
 <tr><td><b>Esc / Ctrl+Enter</b></td><td>Finish typing</td></tr>
 <tr><td><b>Del</b></td><td>Delete selection</td></tr>
 <tr><td><b>Ctrl+D</b></td><td>Duplicate selection</td></tr>
+<tr><td><b>X</b></td><td>Tick the selected tasks off (or un-tick them). Clicking the circle on a box does the same.</td></tr>
 <tr><td><b>Ctrl+C / Ctrl+X</b></td><td>Copy / cut the selection: pastes into any Flowboard window, or into Word, PowerPoint or Outlook as a large, sharp picture</td></tr>
 <tr><td><b>Ctrl+V</b></td><td>Paste copied items at the mouse (or just below the originals)</td></tr>
 <tr><td><b>Arrow keys</b></td><td>Nudge (hold Shift for fine moves)</td></tr>

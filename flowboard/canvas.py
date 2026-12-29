@@ -24,7 +24,8 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QFrame, QGraphicsItem, QGra
                                QLabel, QMenu, QRubberBand, QToolButton)
 
 from . import routing
-from .model import BOX_SIZES, MIN_H, MIN_W, TITLE_ALIGN, Project
+from .model import (BOX_SIZES, MIN_H, MIN_W, PRIORITIES, PRIORITY_COLORS, STATUSES, TITLE_ALIGN,
+                    Project)
 
 BG = QColor("#F1F3F7")
 DOT = QColor("#C3C9D4")
@@ -58,6 +59,54 @@ def highlight_role(h, kind: str, i):
         up, dn = i in h["up_e"], i in h["down_e"]
     return "both" if up and dn else "up" if up else "down" if dn else None
 OVERLAP_C = QColor("#7C3AED")
+DONE_C = QColor("#16A34A")          # ticked-off tasks
+TICK_R = 7                          # radius of the tick circle on task boxes
+
+
+def draw_status(p: QPainter, c: QPointF, status: str, r: float = TICK_R, muted=QColor("#94A3B8")):
+    """Planner-style progress circle: empty (not started), half (in progress),
+    green with a tick (completed)."""
+    p.save()
+    p.setRenderHint(QPainter.Antialiasing)
+    if status == "done":
+        p.setPen(Qt.NoPen)
+        p.setBrush(DONE_C)
+        p.drawEllipse(c, r, r)
+        pen = QPen(QColor("white"), max(1.6, r / 3.5), Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
+        p.setPen(pen)
+        p.drawPolyline(QPolygonF([QPointF(c.x() - r * 0.45, c.y() + r * 0.02),
+                                  QPointF(c.x() - r * 0.1, c.y() + r * 0.38),
+                                  QPointF(c.x() + r * 0.5, c.y() - r * 0.35)]))
+    else:
+        p.setPen(QPen(muted if status == "todo" else SELECT, 1.6))
+        p.setBrush(QColor("white"))
+        p.drawEllipse(c, r, r)
+        if status == "doing":                     # half-filled
+            path = QPainterPath()
+            path.moveTo(c)
+            path.arcTo(QRectF(c.x() - r + 2.5, c.y() - r + 2.5, 2 * r - 5, 2 * r - 5), 90, -180)
+            path.closeSubpath()
+            p.setPen(Qt.NoPen)
+            p.setBrush(SELECT)
+            p.drawPath(path)
+    p.restore()
+
+
+def draw_priority(p: QPainter, rect: QRectF, priority: str):
+    """A small badge: !! urgent, ! important, ↓ low (nothing for medium)."""
+    if priority not in ("urgent", "important", "low"):
+        return
+    p.save()
+    p.setRenderHint(QPainter.Antialiasing)
+    col = QColor(PRIORITY_COLORS[priority])
+    p.setPen(Qt.NoPen)
+    p.setBrush(col)
+    p.drawRoundedRect(rect, rect.height() / 2, rect.height() / 2)
+    p.setPen(QColor("white"))
+    f = px_font(max(7, rect.height() * 0.72), bold=True)
+    p.setFont(f)
+    p.drawText(rect, Qt.AlignCenter, {"urgent": "!!", "important": "!", "low": "↓"}[priority])
+    p.restore()
 GRID = 10            # snap grid
 DOT_SPACING = 20     # background dots
 HANDLE = 10          # resize handle size
@@ -251,10 +300,18 @@ class NodeItem(QGraphicsItem):
                 bottom = line_rect.top()
             text_rect.setBottom(bottom - 2)
 
+        if self._tracking():
+            self._paint_tracking(p, n, fill)
+            # move the label clear of the tick row, as far as the box has room for
+            need = QFontMetricsF(px_font(n.font_size)).boundingRect(
+                text_rect, int(align), n.text or "X").height()
+            text_rect.setTop(text_rect.top() + min(10.0, max(0.0, text_rect.height() - need)))
+
         if not self.editing and n.text:
             f = px_font(n.font_size)
+            f.setStrikeOut(n.done and self._tracking())
             p.setFont(f)
-            p.setPen(text_color_for(fill))
+            p.setPen(text_color_for(fill) if not (n.done and self._tracking()) else MUTED)
             if QFontMetricsF(f).boundingRect(text_rect, int(align), n.text).height() > text_rect.height():
                 align = Qt.AlignHCenter | Qt.AlignTop | Qt.TextWordWrap   # cramped: show the first lines
             p.drawText(text_rect, align, n.text)
@@ -273,6 +330,36 @@ class NodeItem(QGraphicsItem):
                 p.setPen(QPen(QColor("white") if hot else SELECT, 1.8))
                 p.drawLine(QPointF(c.x() - 4, c.y()), QPointF(c.x() + 4, c.y()))
                 p.drawLine(QPointF(c.x(), c.y() - 4), QPointF(c.x(), c.y() + 4))
+
+    # ------------------------------------------------- task tracking marks
+    def _tracking(self) -> bool:
+        n = self.flow.project.nodes.get(self.node_id)
+        return bool(n and n.is_task and self.flow.project.settings.show_ticks)
+
+    def _tick_rect(self) -> QRectF:
+        return QRectF(4, 4, 2 * TICK_R + 6, 2 * TICK_R + 6)
+
+    def _paint_tracking(self, p: QPainter, n, fill: QColor):
+        """Tick circle (top left), labels beside it, priority badge (top right)."""
+        tr = self._tick_rect()
+        draw_status(p, tr.center(), n.status)
+        x = tr.right() + 3
+        top = tr.center().y() - 3
+        right_limit = self.rect().right() - (26 if n.priority in ("urgent", "important", "low") else 6)
+        p.save()
+        p.setRenderHint(QPainter.Antialiasing)
+        for name in n.labels:
+            if x + 18 > right_limit:
+                break
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(self.flow.project.label_color(name)))
+            p.drawRoundedRect(QRectF(x, top, 18, 6), 3, 3)
+            x += 21
+        p.restore()
+        draw_priority(p, QRectF(self.rect().right() - 24, 6, 18, 12), n.priority)
+
+    def on_tick(self, pos: QPointF) -> bool:
+        return self._tracking() and self._tick_rect().contains(pos)
 
     def _schedule_lines(self, n, width: float, max_lines: int = 3) -> list[tuple[str, bool]]:
         """Text lines under the box label: [(text, is_late), ...].
@@ -302,6 +389,9 @@ class NodeItem(QGraphicsItem):
             ov = max([d for (a, b), d in p.overlaps().items() if b == n.id], default=0)
             if ov:
                 pieces.append((f"⧉ overlaps {ov}d", "overlap"))
+        if n.checklist and s.show_ticks:
+            done = sum(1 for _, c in n.checklist if c)
+            pieces.append((f"☑ {done}/{len(n.checklist)}", None))
         names = p.person_names(n.people) if s.show_people else []
         if names:
             pieces.append((", ".join(names), None))
@@ -339,10 +429,26 @@ class NodeItem(QGraphicsItem):
             self.setToolTip("Click: add a linked box here, or link to the box next to it\n"
                             "Shift+click: always add a new box" if side else "")
             self.update()
+        if not side:
+            n = self.flow.project.nodes.get(self.node_id)
+            tip = ""
+            if n is not None and self._tracking():
+                if self.on_tick(e.pos()):
+                    tip = (f"{STATUSES[n.status]} – click to "
+                           + ("un-tick" if n.done else "tick off") + "  (X)")
+                elif e.pos().y() < 20:
+                    bits = []
+                    if n.labels:
+                        bits.append("Labels: " + ", ".join(n.labels))
+                    if n.priority != "medium":
+                        bits.append("Priority: " + PRIORITIES[n.priority])
+                    tip = "\n".join(bits)
+            if tip != self.toolTip():
+                self.setToolTip(tip)
         super().hoverMoveEvent(e)
 
     def cursor_at(self, pos: QPointF):
-        if self._side_at(pos):
+        if self._side_at(pos) or self.on_tick(pos):
             return Qt.PointingHandCursor
         if self._on_handle(pos):
             return Qt.SizeFDiagCursor
@@ -357,6 +463,12 @@ class NodeItem(QGraphicsItem):
             return
         if not self.rect().contains(e.pos()) and not self._on_handle(e.pos()):
             e.ignore()          # click in the halo: let whatever is underneath have it
+            return
+        if e.button() == Qt.LeftButton and self.on_tick(e.pos()):
+            e.accept()          # tick it off (or back on) without selecting or dragging
+            self._ticking = True
+            n = self.node
+            self.flow.project.set_done([self.node_id], not n.done)
             return
         if e.button() == Qt.LeftButton and self._on_handle(e.pos()):
             self._resizing = True
@@ -381,6 +493,10 @@ class NodeItem(QGraphicsItem):
         if self._resizing:
             self._resizing = False
             self.flow.project.update_node(self.node_id, w=self.w, h=self.h)
+            return
+        if getattr(self, "_ticking", False):    # Qt would select the box on release
+            self._ticking = False
+            e.accept()
             return
         super().mouseReleaseEvent(e)
 

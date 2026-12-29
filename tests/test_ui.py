@@ -1157,3 +1157,71 @@ def test_copy_paste_between_boards_and_as_picture(window, app):
             scene2.clear()
             del scene2
         app.processEvents()
+
+
+# ---------------------------------------------------------------- task tracking
+def test_clicking_the_tick_circle_ticks_a_task_off(app):
+    from PySide6.QtCore import QPointF
+    p, scene, view = _board(app)
+    t = p.add_node("box", 0, 0, "M", text="Weld frame")
+    item = scene.node_items[t.id]
+    centre = view.mapFromScene(item.mapToScene(item._tick_rect().center()))
+    QTest.mouseClick(view.viewport(), Qt.LeftButton, Qt.NoModifier, centre)
+    app.processEvents()
+    assert p.nodes[t.id].done and not item.isSelected()         # ticked, not selected
+    QTest.mouseClick(view.viewport(), Qt.LeftButton, Qt.NoModifier, centre)
+    assert not p.nodes[t.id].done
+    p.set_settings(undoable=False, show_ticks=False)              # hidden: the click selects instead
+    QTest.mouseClick(view.viewport(), Qt.LeftButton, Qt.NoModifier, centre)
+    assert not p.nodes[t.id].done
+    p.add_node("note", 300, 0, text="no tick on notes")
+    view.grab()
+
+
+def test_gantt_done_column_is_a_tick_box(window):
+    from flowboard.gantt import C_DONE
+    p, g = window.project, window.gantt
+    model = g.table.model()
+    row = next(r for r, (k, i) in enumerate(model.rows) if k == "t")
+    nid = model.rows[row][1]
+    idx = model.index(row, C_DONE)
+    assert model.flags(idx) & Qt.ItemIsUserCheckable
+    assert model.data(idx, Qt.CheckStateRole) == Qt.Unchecked
+    model.setData(idx, Qt.Checked, Qt.CheckStateRole)
+    assert p.nodes[nid].done and model.data(idx, Qt.CheckStateRole) == Qt.Checked
+    assert model.data(model.index(row, 1), Qt.FontRole).strikeOut()
+    window.tabs.setCurrentWidget(g)
+    g.grab()
+
+
+def test_side_panel_edits_progress_priority_labels_checklist_and_notes(window):
+    from PySide6.QtWidgets import QToolButton
+    p, S = window.project, window.scene
+    nid = next(n.id for n in p.nodes.values() if n.is_task)
+    S.select_ids([nid])
+    tb = window.panel.tracking
+    assert tb.ids == [nid]
+    tb.status.setCurrentIndex(tb.status.findData("doing"))
+    tb.status.activated.emit(tb.status.currentIndex())
+    assert p.nodes[nid].status == "doing"
+    tb.priority.setCurrentIndex(tb.priority.findData("urgent"))
+    tb.priority.activated.emit(tb.priority.currentIndex())
+    assert p.nodes[nid].priority == "urgent"
+    tb.new_label.setText("Machining")
+    tb.new_label.returnPressed.emit()
+    assert p.nodes[nid].labels == ["Machining"] and p.settings.labels[0][0] == "Machining"
+    chip = next(w for w in tb.chips_host.findChildren(QToolButton) if w.text() == "Machining")
+    chip.click()                                            # take it off again
+    assert p.nodes[nid].labels == []
+    tb.check_add.setText("Deburr edges")
+    tb.check_add.returnPressed.emit()
+    tb.check_add.setText("Anodise")
+    tb.check_add.returnPressed.emit()
+    assert p.nodes[nid].checklist == [["Deburr edges", False], ["Anodise", False]]
+    tb.checklist.item(0).setCheckState(Qt.Checked)
+    assert p.nodes[nid].checklist[0] == ["Deburr edges", True]
+    assert "1 of 2" in tb.check_count.text()
+    tb.notes.setPlainText("M6 tapped holes")
+    assert p.nodes[nid].notes == "M6 tapped holes"
+    window.toggle_done()                                    # X
+    assert p.nodes[nid].done

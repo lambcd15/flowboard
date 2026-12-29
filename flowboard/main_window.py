@@ -259,6 +259,9 @@ class MainWindow(QMainWindow):
                   self.take_off_board)
         e.addSeparator()
         self._act(e, "&People…", "Ctrl+Shift+P", self.manage_people)
+        self._act(e, "&Labels…", None, self.manage_labels)
+        self._act(e, "Tic&k off / un-tick", "X", self.toggle_done, board_only=True,
+                  tip="Mark the selected tasks complete (or not)")
         self._act(e, "Board &settings…", "Ctrl+,", lambda: SettingsDialog(self.project, self).exec())
 
         ins = mb.addMenu("&Insert")
@@ -301,6 +304,9 @@ class MainWindow(QMainWindow):
         self.a_people = self._act(v, "Show &people on boxes", "Shift+T",
                                   lambda on: self.project.set_settings(undoable=False, show_people=on),
                                   board_only=True, checkable=True)
+        self.a_ticks = self._act(v, "Show tic&k boxes, priority and labels on boxes", None,
+                                 lambda on: self.project.set_settings(undoable=False, show_ticks=on),
+                                 checkable=True)
         style = v.addMenu("Date st&yle on boxes")
         self.a_style_range = self._act(style, "1 Dec → 7 Dec", None,
                                        lambda: self.project.set_settings(undoable=False,
@@ -473,6 +479,7 @@ class MainWindow(QMainWindow):
         s = self.project.settings
         self.a_sched.setChecked(s.show_schedule)
         self.a_people.setChecked(s.show_people)
+        self.a_ticks.setChecked(s.show_ticks)
         self.a_style_range.setChecked(s.box_date_style == "range")
         self.a_style_lab.setChecked(s.box_date_style == "labelled")
         if self.project.path and self.project.dirty:
@@ -545,6 +552,21 @@ class MainWindow(QMainWindow):
         w = open_window(path, near=self)
         w.view.zoom_fit()
         return w
+
+    def manage_labels(self):
+        from .tracking import LabelsDialog
+        LabelsDialog(self.project, self).exec()
+
+    def toggle_done(self):
+        """X: tick the selected tasks off, or un-tick them if they're all done."""
+        p = self.project
+        if self.tabs.currentWidget() is self.view:
+            ids = self.scene.selected_node_ids()
+        else:
+            ids = self.gantt.selected_task_ids()
+        ids = [i for i in ids if i in p.nodes and p.nodes[i].kind == "box"]
+        if ids:
+            p.set_done(ids, not all(p.nodes[i].done for i in ids))
 
     def escape(self):
         """Esc, wherever the keyboard focus is in this window: finish what's

@@ -41,6 +41,13 @@ PALETTE = [  # (name, fill) – soft colours that print well and keep text reada
 ]
 PEOPLE_COLORS = ["#3B82F6", "#10B981", "#F59E0B", "#EF4444", "#8B5CF6",
                  "#EC4899", "#14B8A6", "#F97316", "#6366F1", "#84CC16"]
+# Planner-style task tracking
+STATUSES = {"todo": "Not started", "doing": "In progress", "done": "Completed"}
+PRIORITIES = {"urgent": "Urgent", "important": "Important", "medium": "Medium", "low": "Low"}
+PRIORITY_COLORS = {"urgent": "#DC2626", "important": "#EA580C", "medium": "#64748B", "low": "#2563EB"}
+LABEL_COLORS = ["#E11D48", "#EA580C", "#CA8A04", "#16A34A", "#0D9488", "#2563EB",
+                "#7C3AED", "#DB2777", "#65A30D", "#0891B2", "#9333EA", "#78716C"]
+
 EDGE_STYLES = {"auto": "Auto (elbow)", "hv": "Across, then down/up",
                "vh": "Down/up, then across", "straight": "Straight",
                "around_r": "Around the right side", "around_l": "Around the left side",
@@ -74,6 +81,17 @@ class Node:
     # edges between them.  Empty = a plain (rounded) rectangle of w x h.
     outline: list = field(default_factory=list)
     align: str = "left"           # boundary title: "left", "center" or "right"
+    # task tracking (Planner-style)
+    status: str = "todo"          # "todo", "doing" or "done" (see STATUSES)
+    done_on: date | None = None   # when it was ticked off
+    priority: str = "medium"      # "urgent", "important", "medium" or "low"
+    labels: list = field(default_factory=list)      # label names (colours in Settings.labels)
+    checklist: list = field(default_factory=list)   # [[text, done], ...]
+    notes: str = ""               # longer description, shown in the side panel
+
+    @property
+    def done(self) -> bool:
+        return self.status == "done"
 
     @property
     def is_task(self) -> bool:
@@ -148,6 +166,8 @@ class Settings:
     gantt_text_scale: float = 1.0   # Gantt text size (1.0 = 100%), for presenting
     gantt_start: str | None = None  # ISO date; None = fit the timeline to the tasks
     gantt_end: str | None = None
+    labels: list = field(default_factory=list)   # [[name, colour], ...] the board's task labels
+    show_ticks: bool = True       # tick boxes, priority and labels on flowchart task boxes
 
 
 SCHEDULE_FIELDS = {"start", "duration", "in_gantt"}
@@ -158,6 +178,7 @@ def _node_to_dict(n: Node) -> dict:
     d = asdict(n)
     d["start"] = n.start.isoformat() if n.start else None
     d["deadline"] = n.deadline.isoformat() if n.deadline else None
+    d["done_on"] = n.done_on.isoformat() if n.done_on else None
     return d
 
 
@@ -165,7 +186,10 @@ def _node_from_dict(d: dict) -> Node:
     d = {k: v for k, v in d.items() if k in {f.name for f in fields(Node)}}
     d["start"] = date.fromisoformat(d["start"]) if d.get("start") else None
     d["deadline"] = date.fromisoformat(d["deadline"]) if d.get("deadline") else None
+    d["done_on"] = date.fromisoformat(d["done_on"]) if d.get("done_on") else None
     d["people"] = list(d.get("people", []))
+    d["labels"] = list(d.get("labels", []))
+    d["checklist"] = [[str(t), bool(c)] for t, c in d.get("checklist", [])]
     d["outline"] = [list(p) for p in d.get("outline", [])]
     return Node(**d)
 
@@ -378,7 +402,7 @@ class Project(QObject):
             node = self.nodes.get(nid)
             if not node:
                 continue
-            ch = {k: self._clean(k, v) for k, v in ch.items()}
+            ch = self._track_progress(node, {k: self._clean(k, v) for k, v in ch.items()})
             diff = {k: v for k, v in ch.items() if getattr(node, k) != v}
             if diff:
                 real[nid] = diff
@@ -400,6 +424,77 @@ class Project(QObject):
         self._touched()
 
     @staticmethod
+    def _track_progress(node: Node, ch: dict) -> dict:
+        """Keep status, % complete and the done date in step:
+        ticking off sets 100% and today's date; 100% means done; un-ticking
+        drops back to In progress (if there was progress) or Not started."""
+        ch = dict(ch)
+        if "status" in ch and ch["status"] != node.status:
+            st = ch["status"]
+            if st == "done":
+                ch.setdefault("progress", 100)
+                ch.setdefault("done_on", date.today())
+            else:
+                ch.setdefault("done_on", None)
+                prog = ch.get("progress", node.progress)
+                if st == "todo":
+                    ch.setdefault("progress", 0)
+                elif prog >= 100:
+                    ch["progress"] = 50
+        elif "progress" in ch and ch["progress"] != node.progress:
+            prog = ch["progress"]
+            if prog >= 100:
+                ch["status"] = "done"
+                ch.setdefault("done_on", date.today())
+            elif prog > 0:
+                ch["status"] = "doing"
+                ch["done_on"] = None
+            elif node.status == "done":
+                ch["status"] = "todo"
+                ch["done_on"] = None
+        return ch
+
+    def set_done(self, node_ids, done: bool = True):
+        """Tick tasks off (or un-tick them) as one undo step."""
+        self.update_many({i: {"status": "done" if done else
+                              ("doing" if 0 < self.nodes[i].progress < 100 else "todo")}
+                          for i in node_ids if i in self.nodes})
+
+    def label_color(self, name: str) -> str:
+        for n, c in self.settings.labels:
+            if n == name:
+                return c
+        return "#94A3B8"
+
+    def set_labels(self, labels: list):
+        """Replace the board's label list [[name, colour], ...]; tasks keep
+        only labels that still exist (renames are passed as (old, new) via
+        rename_label)."""
+        names = {n for n, _ in labels}
+        with self.batch():
+            self.set_settings(labels=[list(x) for x in labels])
+            self.update_many({n.id: {"labels": [l for l in n.labels if l in names]}
+                              for n in self.nodes.values() if set(n.labels) - names})
+
+    def rename_label(self, old: str, new: str):
+        new = new.strip()
+        if not new or old == new:
+            return
+        with self.batch():
+            self.set_settings(labels=[[new if n == old else n, c] for n, c in self.settings.labels])
+            self.update_many({n.id: {"labels": [new if l == old else l for l in n.labels]}
+                              for n in self.nodes.values() if old in n.labels})
+
+    def add_label(self, name: str, color: str | None = None) -> str:
+        name = name.strip()
+        if name and name not in {n for n, _ in self.settings.labels}:
+            used = {c for _, c in self.settings.labels}
+            color = color or next((c for c in LABEL_COLORS if c not in used),
+                                  LABEL_COLORS[len(self.settings.labels) % len(LABEL_COLORS)])
+            self.set_settings(labels=self.settings.labels + [[name, color]])
+        return name
+
+    @staticmethod
     def _clean(key, value):
         if key == "duration":
             return max(1, int(value))
@@ -413,6 +508,14 @@ class Project(QObject):
             return sorted(set(value))
         if key == "outline":
             return [[float(x), float(y)] for x, y in value]
+        if key == "status":
+            return value if value in STATUSES else "todo"
+        if key == "priority":
+            return value if value in PRIORITIES else "medium"
+        if key == "labels":
+            return list(dict.fromkeys(str(v) for v in value))      # unique, keep order
+        if key == "checklist":
+            return [[str(t), bool(c)] for t, c in value]
         return value
 
     def delete(self, node_ids=(), edge_ids=()):
