@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (QAbstractItemDelegate, QAbstractItemView, QApplic
 from . import clipboard, export
 from .canvas import FlowScene, FlowView
 from .gantt import GanttPage, one_line
+from .sync_ui import SyncController
 from .tasks import FilterBar, TasksPage
 from .model import PALETTE, Project
 from .panels import (PeopleDialog, PropertiesPanel, SettingsDialog, ShortcutsDialog,
@@ -156,6 +157,8 @@ class MainWindow(QMainWindow):
         self.tasks.show_on_flowchart.connect(self.show_on_flowchart)
         self.tasks.message.connect(self.status)
         self.tasks.sprints.show_sprint_tasks.connect(self.show_sprint_tasks)
+        self.sync = SyncController(self)          # shared-folder sync (File → Sharing)
+        self.sync.add_menu(self._sync_menu)
         self.apply_filter()
         self.gantt.place_on_flowchart.connect(self.place_on_flowchart)
         # one connection highlight, shown on both pages
@@ -228,6 +231,7 @@ class MainWindow(QMainWindow):
         self._fill_recent()
         self._act(f, "&Save", "Ctrl+S", self.save)
         self._act(f, "Save &as…", "Ctrl+Shift+S", self.save_as)
+        self._sync_menu = f.addMenu("S&haring")        # filled in by SyncController
         f.addSeparator()
         self._act(f, "&Export PDF / SVG…", "Ctrl+E", self.export)
         self._act(f, "&Print…", "Ctrl+P", self.print_)
@@ -546,10 +550,15 @@ class MainWindow(QMainWindow):
     def _update_title(self):
         name = os.path.basename(self.project.path) if self.project.path else "Unsaved board"
         star = " *" if self.project.dirty else ""
+        if getattr(self, "sync", None) is not None and self.sync.active:
+            name += " (shared)"
         self.setWindowTitle(f"{name}{star} — {self.project.settings.title} — {APP}")
 
     # =============================================================== files
     def _autosave(self):
+        if self.sync.active:
+            self.sync.push()
+            return
         if self.project.path and self.project.dirty:
             try:
                 self.project.save()
@@ -574,6 +583,7 @@ class MainWindow(QMainWindow):
 
     def new_board(self):
         if self._confirm_discard():
+            self.sync.stop()
             self.project.new()
             self.qsettings.remove("last_file")
             self.view.zoom_actual()
@@ -693,14 +703,20 @@ class MainWindow(QMainWindow):
 
     def _open_path(self, path):
         try:
+            self.sync.stop()
             self.project.open(path)
             self.qsettings.setValue("last_file", path)
             self._remember(path)
+            self.sync.attach_if_shared(path)
         except Exception as err:   # corrupt or wrong file – tell the user, keep running
             QMessageBox.warning(self, APP, f"Couldn't open {path}:\n\n{err}\n\n"
                                 "If the file is damaged, try the .flow.bak copy next to it.")
 
     def save(self) -> bool:
+        if self.sync.active:                       # shared: edits go to my changes file
+            self.sync.push()
+            self.status("Saved to the shared folder")
+            return True
         if not self.project.path:
             return self.save_as()
         try:
@@ -720,6 +736,8 @@ class MainWindow(QMainWindow):
             return False
         if not path.lower().endswith(".flow"):
             path += ".flow"
+        if self.sync.active:                       # a private copy: this window leaves the share
+            self.sync.stop()
         try:
             self.project.save(path)
         except OSError as err:
@@ -863,6 +881,7 @@ class MainWindow(QMainWindow):
         if not self._confirm_discard():
             e.ignore()
             return
+        self.sync.stop()                           # last edits out, and "I've left"
         self.qsettings.setValue("geometry", self.saveGeometry())
         if self.project.path:
             self.qsettings.setValue("folder", os.path.dirname(self.project.path))

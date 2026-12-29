@@ -94,6 +94,13 @@ class FilterBar(QWidget):
         self.menu.aboutToShow.connect(self._build_menu)
         self.button.setMenu(self.menu)
         h.addWidget(self.button)
+        self.me: int | None = None                 # which person I am (on a shared board)
+        self.mine = QPushButton("My tasks")
+        self.mine.setCheckable(True)
+        self.mine.setToolTip("Only the tasks assigned to you")
+        self.mine.toggled.connect(self._mine_toggled)
+        self.mine.hide()
+        h.addWidget(self.mine)
         self.summary = QLabel()
         self.summary.setStyleSheet("color: #2563EB;")
         h.addWidget(self.summary, 1)
@@ -117,6 +124,20 @@ class FilterBar(QWidget):
     def clear(self):
         self.set_filter(TaskFilter())
 
+    def set_me(self, pid):
+        """Show the My tasks button (pid = my person id), or hide it (None)."""
+        self.me = pid
+        self.mine.setVisible(pid is not None)
+        if pid is None and self.mine.isChecked():
+            self.mine.setChecked(False)
+
+    def _mine_toggled(self, on):
+        if self.me is None:
+            return
+        people = set(self.filter.people)
+        people = (people | {self.me}) if on else (people - {self.me})
+        self.set_filter(self.filter.copy(people=people))
+
     def _text(self, t):
         self.set_filter(self.filter.copy(text=t))
 
@@ -129,6 +150,10 @@ class FilterBar(QWidget):
         n = sum(bool(x) for x in (f.statuses, f.priorities, f.people, f.labels, f.sections,
                                   f.sprints, f.due != "any", f.hide_done))
         self.button.setText(f"Filter ({n})" if n else "Filter")
+        if hasattr(self, "mine"):
+            self.mine.blockSignals(True)
+            self.mine.setChecked(self.me is not None and self.filter.people == {self.me})
+            self.mine.blockSignals(False)
         self.summary.setText(desc)
         self.clear_btn.setVisible(f.active())
 
