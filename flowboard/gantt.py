@@ -139,9 +139,10 @@ def _parse(iso):
 
 
 def build_layout(project: Project, day_w: float, today: date | None = None,
-                 pad_after: int = 28) -> GanttLayout:
+                 pad_after: int = 28, visible: set | None = None) -> GanttLayout:
     """Work out rows and the date range.  pad_after: empty days after the
-    last task when the range is automatic."""
+    last task when the range is automatic.  visible: only these tasks get
+    rows (a search/filter is on); sections with none of them are left out."""
     today = today or date.today()
     order, ignored = project.task_order()
     ignored_set = set(ignored)
@@ -149,6 +150,8 @@ def build_layout(project: Project, day_w: float, today: date | None = None,
 
     # rows: ungrouped tasks, then each section (header + its tasks unless collapsed)
     groups = project.gantt_groups()
+    if visible is not None:
+        groups = {k: [t for t in v if t in visible] for k, v in groups.items()}
     rows: list[tuple[str, int]] = [("t", t) for t in groups[None]]
     section_info = {}
     cal = project.calendar()
@@ -158,6 +161,8 @@ def build_layout(project: Project, day_w: float, today: date | None = None,
         ends = [project.end_date(t) for t in members if project.nodes[t].start]
         section_info[sec.id] = (min(starts) if starts else None, max(ends) if ends else None,
                                 len(members))
+        if visible is not None and not members:
+            continue                                   # filtered out completely
         rows.append(("s", sec.id))
         if not sec.collapsed:
             rows += [("t", t) for t in members]
@@ -1456,6 +1461,7 @@ class GanttPage(QWidget):
         self.project = project
         self.layout_: GanttLayout | None = None
         self._loading = False
+        self.visible: set | None = None      # task ids a search/filter lets through
 
         # toolbar, row 1: structure ------------------------------------------
         bar1 = QHBoxLayout()
@@ -1641,6 +1647,13 @@ class GanttPage(QWidget):
         self.refresh()
         QTimer.singleShot(0, self.scroll_to_today)
 
+    def set_visible(self, ids):
+        """Show only these tasks (None = all), for search and filters."""
+        ids = None if ids is None else set(ids)
+        if ids != self.visible:
+            self.visible = ids
+            self.refresh()
+
     # -------------------------------------------------------------- update
     def refresh(self):
         s = self.project.settings
@@ -1651,7 +1664,8 @@ class GanttPage(QWidget):
             self.keep.setChecked(s.auto_shift)
             self.zoom.setCurrentIndex(self.zoom.findData(s.gantt_day_width))
             self.color_by.setCurrentIndex(max(0, self.color_by.findData(s.gantt_color_by)))
-            self.layout_ = L = build_layout(self.project, s.gantt_day_width)
+            self.layout_ = L = build_layout(self.project, s.gantt_day_width,
+                                            visible=getattr(self, "visible", None))
             self.range_from.setDate(to_qdate(L.first))
             self.range_to.setDate(to_qdate(L.last))
             fixed = bool(s.gantt_start or s.gantt_end)

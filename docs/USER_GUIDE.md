@@ -69,7 +69,8 @@ The icon files (SVG source, PNGs, `flowboard.ico` for Windows and `flowboard.icn
 | **Space+drag** / middle-drag | Pan |
 | **G** | Snap to grid on/off |
 | **T** / **Shift+T** | Show dates on boxes on/off / show people on boxes on/off |
-| **Ctrl+1 / Ctrl+2** | Flowchart / Gantt page |
+| **Ctrl+1 / Ctrl+2 / Ctrl+3** | Flowchart / Gantt / Tasks page |
+| **Ctrl+F** | Search tasks |
 | **F1** | Full shortcut list |
 
 Single-letter shortcuts only work while the board has focus. That means typing in a box or in the side panel never triggers them.
@@ -280,6 +281,32 @@ Every task (a box in the Gantt, or a Gantt-only task) can be tracked as in Micro
 * With several tasks selected, progress, priority and labels change for all of them at once.
 * Turn the marks off with *View → Show tick boxes, priority and labels on boxes*. The information stays, it just isn't drawn.
 
+### The Tasks page
+
+The third tab, **Tasks** (**Ctrl+3**), shows every task the way Planner does.
+
+* **Board:** cards in columns. Use **Group by** to choose the columns:
+  * **Section**: your Gantt sections (Planner's buckets). *+ Section* adds one.
+  * **Progress**: Not started, In progress, Completed.
+  * **Priority**: Urgent, Important, Medium, Low.
+  * **Assigned to**: one column per person, plus Unassigned.
+  * **Label**: one column per label, plus No label.
+  * **Due**: Late, Today, Tomorrow, This week, Next week, Later, No date.
+
+  **Drag cards between columns** to change that thing. Dragging to *Completed* ticks the task off, to *Sam* assigns it to Sam (instead of the person whose column it came from), and to *Next week* sets the due date to next Friday. Tick the circle on a card to mark it complete. Finished cards sink to the bottom of their column. *+ Add task* at the bottom of a column adds a task that already belongs there.
+* **List:** a table of every task. Click a column heading to sort by it, tick the first column to complete a task, and double-click the name to rename it.
+* **Details** (on the right): name, section, people, start and due dates, plus progress, priority, labels, checklist and notes. *Show on flowchart* jumps to the box.
+* Tasks added here live in the Gantt chart. Put them on the flowchart from the Gantt (right-click → *Put on flowchart*) whenever you like.
+
+### Search and filters
+
+The bar above the pages searches and filters tasks on **all three pages at once**:
+
+* **Search** (**Ctrl+F**) looks through task names, notes, checklist items, labels, people, section names and task numbers (`#12`). Every word you type must appear.
+* **Filter** picks tasks by **progress** (or *Hide completed tasks*), **due date** (late, today, tomorrow, this week, next week, this month, will finish after its due date, no due date), **priority**, **who it's assigned to** (or unassigned), **labels** and **section**. Within one group, any ticked choice matches. Across groups, a task must match them all. The menu stays open while you tick.
+* The bar shows what's on and how many tasks match (*3 of 12 tasks*). **Clear filters** shows everything again.
+* Tasks that don't match are left out of the Tasks page and the Gantt (empty sections hide too), and **fade back** on the flowchart so you can still see where they sit.
+
 ### Export and print
 
 Press **Ctrl+E** (Export) or **Ctrl+P** (Print), then choose:
@@ -353,6 +380,8 @@ The tests cover working-day maths, dependency ordering and loops, auto-schedulin
 | `flowboard/canvas.py` | Flowchart board: boxes, notes, arrows, zoom, pan, keyboard |
 | `flowboard/panels.py` | Properties panel, people, settings and shortcut dialogs |
 | `flowboard/tracking.py` | Progress, priority, labels, checklist and notes editors, and the labels dialog |
+| `flowboard/filters.py` | Search and filter rules, due-date windows and board buckets (pure Python) |
+| `flowboard/tasks.py` | The Tasks page (list, board, details) and the search / filter bar |
 | `flowboard/gantt.py` | Gantt table, interactive chart, and the painter shared with export |
 | `flowboard/layout.py` | Auto-layout used when Gantt tasks are put on the flowchart (pure Python) |
 | `flowboard/export.py` | PDF/SVG/print with page sizes, fit or tiled |

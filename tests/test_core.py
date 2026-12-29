@@ -441,3 +441,65 @@ def test_old_files_count_100_percent_tasks_as_done():
                   "nodes": [dict(id=1, kind="box", progress=100, status="done"),
                             dict(id=2, kind="box", progress=30)], "edges": []})
     assert p.nodes[1].done and p.nodes[2].status == "todo"
+
+
+# ---------------------------------------------------------------- search and filters
+def test_filters_match_like_planner():
+    from datetime import date, timedelta
+    from flowboard.filters import NO_SECTION, UNASSIGNED, TaskFilter
+    today = date(2026, 12, 30)                    # a Wednesday
+    p = Project()
+    sam = p.add_person("Sam")
+    jo = p.add_person("Jo")
+    sec = p.add_section("Machining")
+    p.add_label("Purchasing")
+    a = p.add_node("box", 0, 0, text="Order steel plate", deadline=today - timedelta(days=1))
+    b = p.add_node("box", 300, 0, text="Mill brackets", section=sec.id, deadline=today)
+    c = p.add_node("box", 600, 0, text="Anodise", deadline=today + timedelta(days=6))
+    d = p.add_node("note", 0, 300, text="a note is never a task")
+    p.update_node(a.id, people=[sam.id], labels=["Purchasing"], priority="urgent",
+                  checklist=[["ring supplier", False]])
+    p.update_node(b.id, people=[jo.id], notes="use the 6061 offcuts")
+    p.set_done([c.id])
+    m = lambda **kw: sorted(TaskFilter(**kw).apply(p, today))     # (apply gives Gantt order)
+    assert m() == [a.id, b.id, c.id] and d.id not in m()
+    assert m(text="steel") == [a.id]
+    assert m(text="ring") == [a.id]                       # checklist items are searched
+    assert m(text="6061") == [b.id]                       # notes too
+    assert m(text="sam") == [a.id]                        # and people's names
+    assert m(text="machining") == [b.id]                  # and the section
+    assert m(text=f"#{c.id}") == [c.id]
+    assert m(text="mill brackets") == [b.id] and m(text="mill steel") == []
+    assert m(statuses={"done"}) == [c.id]
+    assert m(hide_done=True) == [a.id, b.id]
+    assert m(priorities={"urgent"}) == [a.id]
+    assert m(people={jo.id}) == [b.id]
+    assert m(people={UNASSIGNED}) == [c.id]
+    assert m(people={sam.id, jo.id}) == [a.id, b.id]      # any of the chosen people
+    assert m(labels={"Purchasing"}) == [a.id]
+    assert m(sections={sec.id}) == [b.id]
+    assert m(sections={NO_SECTION}) == [a.id, c.id]
+    assert m(due="late") == [a.id]
+    assert m(due="today") == [b.id]
+    assert m(due="next_week") == [c.id]
+    assert m(due="this_week") == [a.id, b.id]
+    assert m(due="none") == []
+    assert m(priorities={"urgent"}, people={jo.id}) == []  # every condition must hold
+    assert TaskFilter().active() is False and TaskFilter(hide_done=True).active()
+
+
+def test_due_buckets_for_the_board():
+    from datetime import date
+    from flowboard.filters import bucket_date, due_bucket
+    wed = date(2026, 12, 30)
+    assert due_bucket(None, False, wed) == "none"
+    assert due_bucket(date(2026, 12, 29), False, wed) == "late"
+    assert due_bucket(date(2026, 12, 29), True, wed) == "this_week"    # done: not late
+    assert due_bucket(wed, False, wed) == "today"
+    assert due_bucket(date(2026, 12, 31), False, wed) == "tomorrow"
+    assert due_bucket(date(2027, 1, 3), False, wed) == "this_week"     # Sunday
+    assert due_bucket(date(2027, 1, 8), False, wed) == "next_week"
+    assert due_bucket(date(2027, 2, 1), False, wed) == "later"
+    assert bucket_date("this_week", wed) == date(2027, 1, 1)           # Friday
+    assert bucket_date("next_week", wed) == date(2027, 1, 8)
+    assert bucket_date("none", wed) is None

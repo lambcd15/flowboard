@@ -808,7 +808,8 @@ Boundary outline: drag an <b>edge</b> or <b>corner</b>; drag an edge's <b>middle
 <b>Ctrl+wheel</b> zoom · <b>Ctrl+= / −</b> ±5% · <b>Ctrl+0</b> 100%<br>
 <b>Space+drag</b> pan · <b>F</b> fit to screen<br>
 <b>G</b> snap · <b>T</b> dates · <b>Shift+T</b> people on boxes<br>
-<b>Ctrl+1 / Ctrl+2</b> flowchart / Gantt<br><br>
+<b>Ctrl+1 / 2 / 3</b> flowchart / Gantt / Tasks<br>
+<b>Ctrl+F</b> search tasks · <b>Filter</b> by progress, due, priority, people, labels, section<br><br>
 <b>Gantt</b><br>
 <b>Shift+drag</b> select tasks, then drag one to move them all<br>
 <b>Alt+↑ ↓</b> or drag rows to reorder<br>
@@ -873,7 +874,8 @@ SHORTCUTS_HTML = """
 <tr><td><b>G</b></td><td>Snap to grid on/off</td></tr>
 <tr><td><b>T</b></td><td>Show dates on boxes on/off (each box can override)</td></tr>
 <tr><td><b>Shift+T</b></td><td>Show people on boxes on/off</td></tr>
-<tr><td><b>Ctrl+1 / Ctrl+2</b></td><td>Flowchart page / Gantt page</td></tr>
+<tr><td><b>Ctrl+1 / Ctrl+2 / Ctrl+3</b></td><td>Flowchart page / Gantt page / Tasks page</td></tr>
+<tr><td><b>Ctrl+F</b></td><td>Search tasks (the search and Filter menu apply to every page)</td></tr>
 <tr><td><b>Ctrl+I</b></td><td>Show the properties panel</td></tr>
 </table>
 <h3>File</h3>

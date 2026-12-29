@@ -7,12 +7,14 @@ import os
 from PySide6.QtCore import QPoint, QSettings, Qt, QTimer
 from PySide6.QtGui import QAction, QCursor, QKeySequence
 from PySide6.QtPrintSupport import QPrintDialog, QPrinter
-from PySide6.QtWidgets import (QAbstractItemDelegate, QAbstractItemView, QApplication, QDockWidget, QFileDialog, QLabel, QMainWindow, QMenu,
-                               QMessageBox, QScrollArea, QTabWidget, QToolButton)
+from PySide6.QtWidgets import (QAbstractItemDelegate, QAbstractItemView, QApplication,
+                               QDockWidget, QFileDialog, QLabel, QMainWindow, QMenu, QMessageBox,
+                               QScrollArea, QTabWidget, QToolButton, QVBoxLayout, QWidget)
 
 from . import clipboard, export
 from .canvas import FlowScene, FlowView
 from .gantt import GanttPage, one_line
+from .tasks import FilterBar, TasksPage
 from .model import PALETTE, Project
 from .panels import (PeopleDialog, PropertiesPanel, SettingsDialog, ShortcutsDialog,
                      swatch_icon)
@@ -94,13 +96,25 @@ class MainWindow(QMainWindow):
         self.scene = FlowScene(self.project)
         self.view = FlowView(self.scene)
         self.gantt = GanttPage(self.project)
+        self.tasks = TasksPage(self.project)
 
         self.tabs = QTabWidget()
         self.tabs.setDocumentMode(True)
         self.tabs.addTab(self.view, "Flowchart")
         self.tabs.addTab(self.gantt, "Gantt chart")
+        self.tabs.addTab(self.tasks, "Tasks")
         self.tabs.currentChanged.connect(self._tab_changed)
-        self.setCentralWidget(self.tabs)
+        # one search / filter bar above all the pages
+        self.filter_bar = FilterBar(self.project)
+        self.filter_bar.changed.connect(lambda _f: self.apply_filter())
+        self.project.changed.connect(self._filter_timer_start)
+        central = QWidget()
+        cv = QVBoxLayout(central)
+        cv.setContentsMargins(0, 0, 0, 0)
+        cv.setSpacing(0)
+        cv.addWidget(self.filter_bar)
+        cv.addWidget(self.tabs, 1)
+        self.setCentralWidget(central)
 
         self.panel = PropertiesPanel(self.project, self.scene)
         scroll = QScrollArea()
@@ -139,6 +153,9 @@ class MainWindow(QMainWindow):
         # wiring between pages ------------------------------------------------
         self.panel.manage_people.connect(self.manage_people)
         self.gantt.show_on_flowchart.connect(self.show_on_flowchart)
+        self.tasks.show_on_flowchart.connect(self.show_on_flowchart)
+        self.tasks.message.connect(self.status)
+        self.apply_filter()
         self.gantt.place_on_flowchart.connect(self.place_on_flowchart)
         # one connection highlight, shown on both pages
         self.scene.highlight_changed.connect(lambda: self.gantt.set_highlight(self.scene.highlight))
@@ -325,6 +342,8 @@ class MainWindow(QMainWindow):
         v.addSeparator()
         self._act(v, "&Flowchart page", "Ctrl+1", lambda: self.tabs.setCurrentIndex(0))
         self._act(v, "G&antt page", "Ctrl+2", lambda: self.tabs.setCurrentIndex(1))
+        self._act(v, "&Tasks page", "Ctrl+3", lambda: self.tabs.setCurrentWidget(self.tasks))
+        self._act(v, "&Search tasks", "Ctrl+F", self.focus_search)
         self._act(v, "Show properties &panel", "Ctrl+I", lambda: self.dock.show())
 
         self.window_menu = mb.addMenu("&Window")
@@ -404,6 +423,36 @@ class MainWindow(QMainWindow):
 
     def manage_people(self):
         PeopleDialog(self.project, self).exec()
+
+    # ---------------------------------------------------- search / filter
+    def _filter_timer_start(self):
+        if not hasattr(self, "_filter_timer"):
+            self._filter_timer = QTimer(self)
+            self._filter_timer.setSingleShot(True)
+            self._filter_timer.setInterval(40)
+            self._filter_timer.timeout.connect(self.apply_filter)
+        if self.filter_bar.filter.active():
+            self._filter_timer.start()        # a task may have started or stopped matching
+        else:
+            self.filter_bar.set_count(0, len(self.project.task_ids()))
+
+    def apply_filter(self):
+        """Apply the search / filter bar to all three pages."""
+        f = self.filter_bar.filter
+        total = len(self.project.task_ids())
+        if not f.active():
+            ids = None
+            self.filter_bar.set_count(total, total)
+        else:
+            ids = f.apply(self.project)
+            self.filter_bar.set_count(len(ids), total)
+        self.gantt.set_visible(ids)
+        self.scene.set_filter_ids(ids)
+        self.tasks.set_visible(ids)
+
+    def focus_search(self):
+        self.filter_bar.search.setFocus()
+        self.filter_bar.search.selectAll()
 
     def show_on_flowchart(self, nid: int):
         self.tabs.setCurrentIndex(0)
@@ -581,6 +630,20 @@ class MainWindow(QMainWindow):
                 S.clear_highlight()
             else:
                 S.clearSelection()
+            return
+        if self.tabs.currentWidget() is self.tasks:
+            t = self.tasks
+            if t.table.state() == QAbstractItemView.EditingState:
+                ed = QApplication.focusWidget()
+                if ed is not None:
+                    t.table.closeEditor(ed, QAbstractItemDelegate.RevertModelCache)
+                t.table.setFocus()
+                return
+            t.table.clearSelection()
+            for col in t.columns:
+                col.clearSelection()
+            t.selected = []
+            t.refresh()
             return
         g = self.gantt
         if g.table.state() == QAbstractItemView.EditingState:   # Esc cancels typing in a cell

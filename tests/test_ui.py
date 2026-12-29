@@ -1225,3 +1225,90 @@ def test_side_panel_edits_progress_priority_labels_checklist_and_notes(window):
     assert p.nodes[nid].notes == "M6 tapped holes"
     window.toggle_done()                                    # X
     assert p.nodes[nid].done
+
+
+# ---------------------------------------------------------------- tasks page and filters
+def test_filter_bar_applies_to_all_three_pages(window):
+    p = window.project
+    tasks = [n for n in p.nodes.values() if n.is_task]
+    target = tasks[2]
+    window.filter_bar.search.setText(target.text.split()[0])
+    shown = window.tasks.model.ids
+    assert target.id in shown and len(shown) < len(tasks)
+    assert window.gantt.layout_.task_rows() == [i for i in window.gantt.layout_.task_rows() if i in shown]
+    assert window.scene.filter_ids == set(shown)
+    assert "of" in window.filter_bar.count.text()
+    window.scene.node_items[tasks[0].id].update()
+    window.grab()                                          # faded boxes paint
+    window.filter_bar.clear()
+    assert window.scene.filter_ids is None and len(window.tasks.model.ids) == len(tasks)
+    assert set(window.gantt.layout_.task_rows()) == {t.id for t in tasks}
+    # the filter menu builds, and ticking an option filters
+    window.filter_bar._build_menu()
+    act = next(a for a in window.filter_bar.menu.actions() if a.text() == "Completed")
+    act.trigger()
+    assert window.tasks.model.ids == []
+    p.set_done([target.id])
+    window.apply_filter()
+    assert window.tasks.model.ids == [target.id]
+
+
+def test_tasks_board_drag_between_columns_changes_the_task(window):
+    p, t = window.project, window.tasks
+    window.tabs.setCurrentWidget(t)
+    t._set_group("status")
+    cols = {lst.key: lst for lst in t.columns}
+    assert set(cols) == {"todo", "doing", "done"}
+    nid = cols["todo"].item(0).data(Qt.UserRole)
+    t.move_cards([nid], "todo", "done")                    # what a drop does
+    assert p.nodes[nid].done
+    t._set_group("priority")
+    t.move_cards([nid], "medium", "urgent")
+    assert p.nodes[nid].priority == "urgent"
+    person = next(iter(p.people.values()))
+    t._set_group("person")
+    before = list(p.nodes[nid].people)
+    t.move_cards([nid], before[0] if before else -1, person.id)
+    assert person.id in p.nodes[nid].people
+    t._set_group("label")
+    p.add_label("Welding")
+    t.move_cards([nid], None, "Welding")
+    assert p.nodes[nid].labels == ["Welding"]
+    t._set_group("due")
+    t.move_cards([nid], "none", "tomorrow")
+    from datetime import date, timedelta
+    assert p.nodes[nid].deadline == date.today() + timedelta(days=1)
+    t._set_group("section")
+    sec = p.add_section("Finishing")
+    t.move_cards([nid], None, sec.id)
+    assert p.nodes[nid].section == sec.id
+    # add a task from a column, edit it in the details pane
+    t.add_task(sec.id)
+    new = t.selected[0]
+    assert p.nodes[new].section == sec.id and not p.nodes[new].on_flow
+    t.d_title.setText("Polish")
+    t.d_title.textEdited.emit("Polish")
+    assert p.nodes[new].text == "Polish"
+    t.grab()
+    # list view: tick box and sorting
+    t.view_buttons.button(0).click()
+    model = t.model
+    row = model.ids.index(new)
+    model.setData(model.index(row, 0), Qt.Checked, Qt.CheckStateRole)
+    assert p.nodes[new].done
+    t.table.sortByColumn(3, Qt.AscendingOrder)             # by priority
+    t.grab()
+
+
+def test_clicking_a_card_circle_ticks_it(window):
+    from PySide6.QtCore import QPoint
+    p, t = window.project, window.tasks
+    window.tabs.setCurrentWidget(t)
+    t._set_group("status")
+    lst = next(l for l in t.columns if l.key == "todo")
+    it = lst.item(0)
+    nid = it.data(Qt.UserRole)
+    from flowboard.tasks import CardDelegate
+    c = CardDelegate.tick_rect(lst.visualItemRect(it), p.nodes[nid]).center()
+    QTest.mouseClick(lst.viewport(), Qt.LeftButton, Qt.NoModifier, QPoint(int(c.x()), int(c.y())))
+    assert p.nodes[nid].done
