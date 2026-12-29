@@ -541,3 +541,57 @@ def test_week_lanes_stack_overlapping_bars():
         for c in range(c0, c1 + 1):
             assert (lane, c) not in cells
             cells[(lane, c)] = i
+
+
+# ---------------------------------------------------------------- sprints
+def test_sprints_backlog_complete_and_roll_over(tmp_path):
+    from datetime import date, timedelta
+    p = Project()
+    s1 = p.add_sprint("Sprint 1", start=date(2027, 1, 4))           # Monday
+    assert (s1.start, s1.end) == (date(2027, 1, 4), date(2027, 1, 15))   # two weeks to Friday
+    s2 = p.add_sprint()
+    assert s2.start == date(2027, 1, 18) and s2.name == "Sprint 2"  # Monday after sprint 1
+    a = p.add_node("box", 0, 0, text="a", duration=3)
+    b = p.add_node("box", 300, 0, text="b", duration=2)
+    c = p.add_node("box", 600, 0, text="c")                         # stays in the backlog
+    p.update_many({a.id: {"sprint": s1.id}, b.id: {"sprint": s1.id}})
+    assert sorted(p.sprint_tasks(s1.id)) == [a.id, b.id] and c.sprint is None
+    p.start_sprint(s1.id)
+    assert p.active_sprint().id == s1.id
+    p.start_sprint(s2.id)                                           # only one active at a time
+    assert p.sprints[s1.id].state == "planned" and p.active_sprint().id == s2.id
+    p.start_sprint(s1.id)
+    p.set_done([a.id])
+    moved = p.complete_sprint(s1.id, move_to=s2.id)
+    assert moved == [b.id] and p.nodes[b.id].sprint == s2.id and p.nodes[a.id].sprint == s1.id
+    sp = p.sprints[s1.id]
+    assert sp.state == "closed" and sorted(sp.members) == [a.id, b.id]
+    assert sorted(p.sprint_tasks(s1.id)) == [a.id, b.id]            # still counts for its history
+    assert p.velocity() == [("Sprint 1", 5.0, 3.0)]                 # working days committed / done
+    assert p.velocity("tasks") == [("Sprint 1", 2.0, 1.0)]
+    path = str(tmp_path / "s.flow")
+    p.save(path)
+    q = Project()
+    q.open(path)
+    assert q.sprints[s1.id].members == sp.members and q.sprints[s1.id].state == "closed"
+    assert q.nodes[b.id].sprint == s2.id and q.sprints[s2.id].start == s2.start
+    p.delete_sprint(s2.id)
+    assert p.nodes[b.id].sprint is None                             # back to the backlog
+    p.undo()
+    assert p.nodes[b.id].sprint == s2.id
+
+
+def test_burndown_follows_completion_dates():
+    from datetime import date
+    p = Project()
+    sp = p.add_sprint("S", start=date(2027, 1, 4), weeks=1)          # Mon 4 .. Fri 8 Jan
+    a = p.add_node("box", 0, 0, text="a", duration=2)
+    b = p.add_node("box", 300, 0, text="b", duration=3)
+    p.update_many({a.id: {"sprint": sp.id}, b.id: {"sprint": sp.id}})
+    p.set_done([a.id])
+    p.update_node(a.id, done_on=date(2027, 1, 5))                    # finished on Tuesday
+    bd = p.burndown(sp.id, today=date(2027, 1, 6))
+    assert [d for d, _, _ in bd] == [date(2027, 1, 4 + k) for k in range(5)]
+    assert [r for _, r, _ in bd] == [5, 3, 3, None, None]           # future days: no line yet
+    assert bd[0][2] == 4.0 and bd[-1][2] == 0.0                     # ideal: 5 → 0 over 5 working days
+    assert [r for _, r, _ in p.burndown(sp.id, "tasks", today=date(2027, 1, 8))] == [2, 1, 1, 1, 1]

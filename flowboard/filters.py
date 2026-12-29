@@ -27,6 +27,8 @@ DUE_WINDOWS = {
     "none": "No due date",
 }
 NO_SECTION = -1       # "no section" in TaskFilter.sections
+BACKLOG = -1          # "in no sprint" in TaskFilter.sprints
+CURRENT_SPRINT = -2   # "whichever sprint is active" in TaskFilter.sprints
 UNASSIGNED = -1       # "nobody" in TaskFilter.people
 
 
@@ -78,6 +80,7 @@ class TaskFilter:
     people: set = field(default_factory=set)         # person ids, UNASSIGNED; empty = anyone
     labels: set = field(default_factory=set)         # label names; empty = any
     sections: set = field(default_factory=set)       # section ids, NO_SECTION; empty = any
+    sprints: set = field(default_factory=set)        # sprint ids, BACKLOG, CURRENT_SPRINT
     due: str = "any"                                 # see DUE_WINDOWS
     hide_done: bool = False
 
@@ -106,6 +109,12 @@ class TaskFilter:
         if self.sections:
             sec = n.section if n.section in project.sections else NO_SECTION
             if sec not in self.sections:
+                return False
+        if self.sprints:
+            sp = n.sprint if n.sprint in project.sprints else BACKLOG
+            active = project.active_sprint()
+            if not (sp in self.sprints or (CURRENT_SPRINT in self.sprints and active is not None
+                                           and sp == active.id)):
                 return False
         if self.due != "any" and not self._due_ok(project, n, today):
             return False
@@ -146,6 +155,8 @@ class TaskFilter:
                  " ".join(t for t, _ in n.checklist), " ".join(project.person_names(n.people))]
         if n.section in project.sections:
             parts.append(project.sections[n.section].name)
+        if n.sprint in project.sprints:
+            parts.append(project.sprints[n.sprint].name)
         return " ".join(parts).lower()
 
     def apply(self, project, today: date | None = None) -> list[int]:
@@ -165,6 +176,9 @@ class TaskFilter:
         bits += sorted(self.labels)
         bits += ["No section" if i == NO_SECTION else project.sections[i].name
                  for i in sorted(self.sections) if i == NO_SECTION or i in project.sections]
+        bits += [{BACKLOG: "Backlog", CURRENT_SPRINT: "Current sprint"}.get(i)
+                 or project.sprints[i].name
+                 for i in sorted(self.sprints) if i < 0 or i in project.sprints]
         if self.due != "any":
             bits.append(DUE_WINDOWS[self.due])
         if self.hide_done:

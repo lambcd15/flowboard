@@ -1370,3 +1370,52 @@ def test_gantt_month_view(window):
     g.refresh()                                            # (normally a moment later)
     g.fit.click()
     assert g.shown_month() is None and s.gantt_start is None
+
+
+# ---------------------------------------------------------------- sprints
+def test_sprints_view_board_and_filter(window):
+    from datetime import date, timedelta
+    p, t = window.project, window.tasks
+    window.tabs.setCurrentWidget(t)
+    t.view_buttons.button(3).click()
+    sv = t.sprints
+    sv.b_add.click()
+    sid = sv.current()
+    assert sid in p.sprints and sv.name.text() == p.sprints[sid].name
+    sv.name.setText("Prototype sprint")
+    sv.name.textEdited.emit("Prototype sprint")
+    assert p.sprints[sid].name == "Prototype sprint"
+    # board grouped by sprint: drag two tasks in
+    t.view_buttons.button(1).click()
+    t._set_group("sprint")
+    keys = [lst.key for lst in t.columns]
+    assert keys == [None, sid]
+    ids = [n.id for n in p.nodes.values() if n.is_task][:3]
+    t.move_cards(ids, None, sid)
+    assert all(p.nodes[i].sprint == sid for i in ids)
+    # filter to the current sprint
+    p.start_sprint(sid)
+    window.show_sprint_tasks(sid)
+    assert sorted(t.model.ids) == sorted(ids)
+    window.filter_bar.clear()
+    # tick one off, then complete the sprint: the rest go to the backlog
+    p.set_done([ids[0]])
+    t.view_buttons.button(3).click()
+    sv.select(sid)
+    sv.refresh()
+    assert "1 of 3" in sv.summary.text()
+    sv.grab()
+    moved = sv.complete(move_to=None)
+    assert sorted(moved) == sorted(ids[1:]) and all(p.nodes[i].sprint is None for i in ids[1:])
+    assert p.sprints[sid].state == "closed"
+    sv.refresh()
+    assert sv.velocity.rows and sv.velocity.rows[0][0] == "Prototype sprint"
+    sv.grab()
+    # the details pane can put a task in a sprint
+    s2 = p.add_sprint("Next")
+    t.selected = [ids[1]]
+    t.view_buttons.button(0).click()
+    t._load_details()
+    t.d_sprint.setCurrentIndex(t.d_sprint.findData(s2.id))
+    t.d_sprint.activated.emit(t.d_sprint.currentIndex())
+    assert p.nodes[ids[1]].sprint == s2.id

@@ -22,15 +22,15 @@ from PySide6.QtWidgets import (QAbstractItemView, QButtonGroup, QCheckBox, QComb
                                QToolButton, QVBoxLayout, QWidget)
 
 from .canvas import DONE_C, draw_priority, draw_status, px_font
-from .filters import (DUE_BUCKETS, DUE_WINDOWS, NO_SECTION, UNASSIGNED, TaskFilter, bucket_date,
-                      due_bucket)
+from .filters import (BACKLOG, CURRENT_SPRINT, DUE_BUCKETS, DUE_WINDOWS, NO_SECTION, UNASSIGNED,
+                      TaskFilter, bucket_date, due_bucket)
 from .model import PRIORITIES, PRIORITY_COLORS, STATUSES, Project
 from .tracking import TrackingBox, dot_icon, status_icon
 
 MUTED = QColor("#6B7280")
 LATE = QColor("#DC2626")
 GROUPS = {"section": "Section", "status": "Progress", "priority": "Priority",
-          "person": "Assigned to", "label": "Label", "due": "Due"}
+          "person": "Assigned to", "label": "Label", "due": "Due", "sprint": "Sprint"}
 
 
 def initials_of(name: str) -> str:
@@ -127,7 +127,7 @@ class FilterBar(QWidget):
         f = self.filter
         desc = f.describe(self.project)
         n = sum(bool(x) for x in (f.statuses, f.priorities, f.people, f.labels, f.sections,
-                                  f.due != "any", f.hide_done))
+                                  f.sprints, f.due != "any", f.hide_done))
         self.button.setText(f"Filter ({n})" if n else "Filter")
         self.summary.setText(desc)
         self.clear_btn.setVisible(f.active())
@@ -180,15 +180,22 @@ class FilterBar(QWidget):
             check(sec.name, sec.id in f.sections, lambda _=0, k=sec.id: self._toggle("sections", k),
                   dot_icon(sec.color))
         check("No section", NO_SECTION in f.sections, lambda _=0: self._toggle("sections", NO_SECTION))
+        section("Sprint")
+        check("Current sprint", CURRENT_SPRINT in f.sprints,
+              lambda _=0: self._toggle("sprints", CURRENT_SPRINT))
+        for sp in p.ordered_sprints(include_closed=False):
+            check(sp.name, sp.id in f.sprints, lambda _=0, k=sp.id: self._toggle("sprints", k))
+        check("Backlog (no sprint)", BACKLOG in f.sprints, lambda _=0: self._toggle("sprints", BACKLOG))
         m.addSeparator()
         clear = m.addAction("Clear all filters")
         clear.triggered.connect(self.clear)
 
 
 # ============================================================================
-L_DONE, L_TASK, L_STATUS, L_PRIORITY, L_LABELS, L_PEOPLE, L_SECTION, L_START, L_DUE, L_CHECK, L_ID = range(11)
-LIST_COLS = ["", "Task", "Progress", "Priority", "Labels", "Assigned to", "Section", "Start",
-             "Due", "Checklist", "#"]
+(L_DONE, L_TASK, L_STATUS, L_PRIORITY, L_LABELS, L_PEOPLE, L_SECTION, L_SPRINT, L_START, L_DUE,
+ L_CHECK, L_ID) = range(12)
+LIST_COLS = ["", "Task", "Progress", "Priority", "Labels", "Assigned to", "Section", "Sprint",
+             "Start", "Due", "Checklist", "#"]
 PRIORITY_RANK = {"urgent": 0, "important": 1, "medium": 2, "low": 3}
 STATUS_RANK = {"todo": 0, "doing": 1, "done": 2}
 
@@ -245,6 +252,7 @@ class TasksModel(QAbstractTableModel):
                     L_PRIORITY: PRIORITIES[n.priority], L_LABELS: ", ".join(n.labels),
                     L_PEOPLE: ", ".join(p.person_names(n.people)),
                     L_SECTION: p.sections[n.section].name if n.section in p.sections else "",
+                    L_SPRINT: p.sprints[n.sprint].name if n.sprint in p.sprints else "",
                     L_START: fmt(n.start),
                     L_DUE: (("⚠ " if self._late(n) else "") + fmt(n.deadline)) if n.deadline else "",
                     L_CHECK: (f"{sum(1 for _, d in n.checklist if d)}/{len(n.checklist)}"
@@ -258,6 +266,7 @@ class TasksModel(QAbstractTableModel):
                     L_LABELS: ", ".join(n.labels).lower(),
                     L_PEOPLE: ", ".join(p.person_names(n.people)).lower(),
                     L_SECTION: p.sections[n.section].name.lower() if n.section in p.sections else "~",
+                    L_SPRINT: p.sprints[n.sprint].start.toordinal() if n.sprint in p.sprints else 10 ** 7,
                     L_START: n.start.toordinal() if n.start else 10 ** 7,
                     L_DUE: n.deadline.toordinal() if n.deadline else 10 ** 7,
                     L_CHECK: len(n.checklist), L_ID: n.id}.get(c)
@@ -476,7 +485,9 @@ class TasksPage(QWidget):
         self.view_buttons = QButtonGroup(self)
         for k, (text, tip) in enumerate([("List", "A sortable list of every task"),
                                          ("Board", "Cards in columns: drag them between columns"),
-                                         ("Calendar", "A month at a time: drag tasks to new days")]):
+                                         ("Calendar", "A month at a time: drag tasks to new days"),
+                                         ("Sprints", "Plan, start and complete sprints; burndown "
+                                                     "and velocity")]):
             b = QPushButton(text)
             b.setCheckable(True)
             b.setToolTip(tip)
@@ -513,7 +524,8 @@ class TasksPage(QWidget):
         self.table.verticalHeader().hide()
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.Interactive)
         for c, w in {L_DONE: 28, L_TASK: 260, L_STATUS: 110, L_PRIORITY: 96, L_LABELS: 140,
-                     L_PEOPLE: 140, L_SECTION: 120, L_START: 90, L_DUE: 96, L_CHECK: 70,
+                     L_PEOPLE: 140, L_SECTION: 120, L_SPRINT: 100, L_START: 90, L_DUE: 96,
+                     L_CHECK: 70,
                      L_ID: 40}.items():
             self.table.setColumnWidth(c, w)
         self.table.selectionModel().selectionChanged.connect(self._list_selection)
@@ -535,9 +547,14 @@ class TasksPage(QWidget):
         self.calendar.grid.add_task_on.connect(self._calendar_add)
         self.calendar.grid.message.connect(self.message.emit)
         self.stack.addWidget(self.calendar)
+        # sprints
+        from .sprints_view import SprintsView
+        self.sprints = SprintsView(project)
+        self.stack.addWidget(self.sprints)
         self.stack.setCurrentIndex(1)
         split.addWidget(self.stack)
-        split.addWidget(self._build_details())
+        self.details = self._build_details()
+        split.addWidget(self.details)
         split.setStretchFactor(0, 1)
         split.setSizes([900, 320])
         v.addWidget(split, 1)
@@ -573,6 +590,9 @@ class TasksPage(QWidget):
         self.d_section = QComboBox()
         self.d_section.activated.connect(lambda _: self._set(section=self.d_section.currentData()))
         form.addRow("Section", self.d_section)
+        self.d_sprint = QComboBox()
+        self.d_sprint.activated.connect(lambda _: self._set(sprint=self.d_sprint.currentData()))
+        form.addRow("Sprint", self.d_sprint)
         self.d_people = QListWidget()
         self.d_people.setFixedHeight(80)
         self.d_people.itemChanged.connect(self._people_changed)
@@ -661,6 +681,12 @@ class TasksPage(QWidget):
             for sec in p.ordered_sections():
                 self.d_section.addItem(dot_icon(sec.color), sec.name, sec.id)
             self.d_section.setCurrentIndex(max(0, self.d_section.findData(n.section)))
+            self.d_sprint.clear()
+            self.d_sprint.addItem("Backlog (no sprint)", None)
+            for sp in p.ordered_sprints():
+                if sp.state != "closed" or sp.id == n.sprint:
+                    self.d_sprint.addItem(sp.name + (" (active)" if sp.state == "active" else ""), sp.id)
+            self.d_sprint.setCurrentIndex(max(0, self.d_sprint.findData(n.sprint)))
             self.d_people.clear()
             for person in p.people.values():
                 it = QListWidgetItem(dot_icon(person.color), person.name)
@@ -683,6 +709,8 @@ class TasksPage(QWidget):
     def _view_changed(self, k):
         self.stack.setCurrentIndex(k)
         self.group_by.setEnabled(k == 1)
+        self.add_btn.setEnabled(k != 3)
+        self.details.setVisible(k != 3)          # the sprints view has its own editor
         self.refresh()
 
     def _set_group(self, key):
@@ -708,6 +736,8 @@ class TasksPage(QWidget):
             self._build_board(ids)
         elif self.stack.currentIndex() == 2:
             self.calendar.refresh()
+        elif self.stack.currentIndex() == 3:
+            self.sprints.refresh()
         self._load_details()
 
     # ---------------------------------------------------------- calendar
@@ -758,6 +788,15 @@ class TasksPage(QWidget):
             cols = [(None, "No label", None)]
             cols += [(name, name, QColor(c)) for name, c in p.settings.labels]
             key = None
+        elif g == "sprint":
+            cols = [(None, "Backlog", None)]
+            for sp in p.ordered_sprints(include_closed=False):
+                title = sp.name + (" (active)" if sp.state == "active" else "") + \
+                    f"  {sp.start:%d %b}–{sp.end:%d %b}"
+                cols.append((sp.id, title, QColor("#2563EB") if sp.state == "active" else None))
+            # tasks of completed sprints are history: not in any column
+            key = lambda n: (None if n.sprint not in p.sprints else
+                             "closed" if p.sprints[n.sprint].state == "closed" else n.sprint)
         else:  # due
             cols = [(k, name, LATE if k == "late" else None) for k, name in DUE_BUCKETS.items()]
             key = lambda n: due_bucket(n.deadline, n.done, today)
@@ -823,7 +862,13 @@ class TasksPage(QWidget):
             self.columns.append(lst)
         if self.group == "section":
             b = QPushButton("+ Section")
+            b.setFixedWidth(110)
             b.clicked.connect(self._add_section)
+            self.board_row.addWidget(b, 0, Qt.AlignTop)
+        elif self.group == "sprint":
+            b = QPushButton("+ Sprint")
+            b.setFixedWidth(110)
+            b.clicked.connect(lambda: self.project.add_sprint())
             self.board_row.addWidget(b, 0, Qt.AlignTop)
 
     def _board_selection(self, lst):
@@ -864,6 +909,8 @@ class TasksPage(QWidget):
             if key_to == "late":
                 return {}
             return {"deadline": bucket_date(key_to, date.today())}
+        if g == "sprint":
+            return {"sprint": key_to}
         return {}
 
     def move_cards(self, ids, key_from, key_to):
