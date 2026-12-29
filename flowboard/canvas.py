@@ -2031,7 +2031,10 @@ class FlowScene(QGraphicsScene):
                                              text=n.text, color=n.color, font_size=n.font_size,
                                              in_gantt=n.in_gantt, duration=n.duration,
                                              people=list(n.people), line=n.line,
-                                             outline=[list(q) for q in n.outline])
+                                             outline=[list(q) for q in n.outline],
+                                             priority=n.priority, labels=list(n.labels),
+                                             notes=n.notes, sprint=n.sprint,
+                                             checklist=[[t, False] for t, _ in n.checklist])
                 mapping[nid] = copy.id
             for e in list(self.project.edges.values()):
                 if e.src in mapping and e.dst in mapping:

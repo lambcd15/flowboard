@@ -99,6 +99,7 @@ Clients understand a picture faster than a spreadsheet, and you need dates and p
 
 | Date | Feature |
 |---|---|
+| 30 Dec 2026 | Copy/paste, *Duplicate* and **CSV export** carry progress, priority, labels, checklist, notes and sprint. The side-panel command list covers the Tasks page and sharing |
 | 29 Dec 2026 | **Shared boards**: share through a OneDrive / SharePoint / Teams folder and everyone's edits merge automatically, with who's-here, **My tasks**, and offline editing |
 | 29 Dec 2026 | **Sprints**: backlog, sprint board, start and complete (unfinished tasks roll over), **burndown** and **velocity** charts |
 | 29 Dec 2026 | **Month views**: a Planner-style **calendar** (drag tasks to new days, double-click to add) and the **Gantt by month** with ◀ ▶ |
@@ -155,7 +156,10 @@ Flowboard needs **Python 3.10+**. Its only dependency is **PySide6**, which is f
 | Colour | **C**, then **1–9** |
 | Fit everything on screen / 100% | **F** / **Ctrl+0** |
 | Show or hide dates / people on boxes | **T** / **Shift+T** |
-| Flowchart ↔ Gantt | **Ctrl+1** / **Ctrl+2** |
+| Flowchart ↔ Gantt ↔ Tasks | **Ctrl+1** / **Ctrl+2** / **Ctrl+3** |
+| Tick a task off | **X**, or click the circle on its box or card |
+| Search and filter tasks (every page) | **Ctrl+F**, then **Filter** |
+| Share a board through OneDrive / Teams | *File → Sharing → Share via a shared folder…* |
 | Move Gantt rows | drag, or **Alt+↑ / Alt+↓** |
 | Bigger / smaller Gantt text | **Ctrl+Shift+= / −** |
 | Export PDF or SVG / Print | **Ctrl+E** / **Ctrl+P** |
@@ -258,6 +262,8 @@ The test suite covers:
 - A one-click *client pack*: flowchart and Gantt in a single PDF
 - Box templates for standard job stages
 - Resource view: who is busy when
+- Story points per task for sprint planning (sprints count working days or tasks today)
+- A read-only web page of a shared board for people without Flowboard
 
 ## License
 

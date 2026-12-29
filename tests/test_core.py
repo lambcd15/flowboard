@@ -545,7 +545,7 @@ def test_week_lanes_stack_overlapping_bars():
 
 # ---------------------------------------------------------------- sprints
 def test_sprints_backlog_complete_and_roll_over(tmp_path):
-    from datetime import date, timedelta
+    from datetime import date
     p = Project()
     s1 = p.add_sprint("Sprint 1", start=date(2027, 1, 4))           # Monday
     assert (s1.start, s1.end) == (date(2027, 1, 4), date(2027, 1, 15))   # two weeks to Friday

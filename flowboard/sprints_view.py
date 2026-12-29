@@ -70,7 +70,6 @@ class BurndownChart(QWidget):
         p.setRenderHint(QPainter.Antialiasing)
         r = QRectF(46, 16, self.width() - 62, self.height() - 46)
         p.setFont(px_font(9))
-        fm = QFontMetricsF(px_font(9))
         p.setPen(QColor("#374151"))
         p.drawText(QRectF(0, 0, self.width(), 14), Qt.AlignHCenter, f"Burndown ({self.unit} left)")
         if not self.points:

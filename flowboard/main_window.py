@@ -16,7 +16,7 @@ from .canvas import FlowScene, FlowView
 from .gantt import GanttPage, one_line
 from .sync_ui import SyncController
 from .tasks import FilterBar, TasksPage
-from .model import PALETTE, Project
+from .model import PALETTE, PRIORITIES, STATUSES, Project
 from .panels import (PeopleDialog, PropertiesPanel, SettingsDialog, ShortcutsDialog,
                      swatch_icon)
 
@@ -862,7 +862,9 @@ class MainWindow(QMainWindow):
         with open(path, "w", newline="", encoding="utf-8-sig") as fh:   # utf-8-sig opens cleanly in Excel
             w = csv.writer(fh)
             w.writerow(["ID", "Section", "Task", "On flowchart", "People", "Start", "End",
-                        "Working days", "Due", "Days to spare", "Done %", "Depends on"])
+                        "Working days", "Due", "Days to spare", "Done %", "Depends on",
+                        "Progress", "Completed on", "Priority", "Labels", "Sprint", "Checklist",
+                        "Notes"])
             sec_rank = {s.id: k for k, s in enumerate(p.ordered_sections())}
             order = sorted(order, key=lambda i: sec_rank.get(p.nodes[i].section, -1))
             for nid in order:
@@ -874,7 +876,12 @@ class MainWindow(QMainWindow):
                             n.start.isoformat() if n.start else "", end.isoformat() if end else "",
                             n.duration, n.deadline.isoformat() if n.deadline else "",
                             "" if p.slack(nid) is None else p.slack(nid), n.progress,
-                            "; ".join(one_line(p.nodes[s].text) for s, d in deps if d == nid)])
+                            "; ".join(one_line(p.nodes[s].text) for s, d in deps if d == nid),
+                            STATUSES[n.status], n.done_on.isoformat() if n.done_on else "",
+                            PRIORITIES[n.priority], ", ".join(n.labels),
+                            p.sprints[n.sprint].name if n.sprint in p.sprints else "",
+                            (f"{sum(1 for _, c in n.checklist if c)}/{len(n.checklist)}"
+                             if n.checklist else ""), " ".join(n.notes.split())])
         self.status(f"Exported {len(order)} task(s) to {path}")
 
     def closeEvent(self, e):

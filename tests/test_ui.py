@@ -1161,7 +1161,6 @@ def test_copy_paste_between_boards_and_as_picture(window, app):
 
 # ---------------------------------------------------------------- task tracking
 def test_clicking_the_tick_circle_ticks_a_task_off(app):
-    from PySide6.QtCore import QPointF
     p, scene, view = _board(app)
     t = p.add_node("box", 0, 0, "M", text="Weld frame")
     item = scene.node_items[t.id]
@@ -1317,7 +1316,6 @@ def test_clicking_a_card_circle_ticks_it(window):
 # ---------------------------------------------------------------- month views
 def test_calendar_month_view_shows_and_moves_tasks(window):
     from datetime import date
-    from PySide6.QtCore import QPointF
     p, t = window.project, window.tasks
     window.tabs.setCurrentWidget(t)
     t.resize(1300, 800)
@@ -1344,7 +1342,6 @@ def test_calendar_month_view_shows_and_moves_tasks(window):
     grid.drop(due_only.id, "due", target.replace(day=target.day + 1))
     assert p.nodes[due_only.id].deadline.day == target.day + 1
     # clicking a bar selects it; double-clicking an empty day adds a task there
-    rect = next(h[0] for h in grid._hits if h[1] == nid)
     grid.task_clicked.emit(nid, False)
     assert t.selected == [nid]
     before = len(p.nodes)
@@ -1374,7 +1371,6 @@ def test_gantt_month_view(window):
 
 # ---------------------------------------------------------------- sprints
 def test_sprints_view_board_and_filter(window):
-    from datetime import date, timedelta
     p, t = window.project, window.tasks
     window.tabs.setCurrentWidget(t)
     t.view_buttons.button(3).click()
@@ -1419,3 +1415,34 @@ def test_sprints_view_board_and_filter(window):
     t.d_sprint.setCurrentIndex(t.d_sprint.findData(s2.id))
     t.d_sprint.activated.emit(t.d_sprint.currentIndex())
     assert p.nodes[ids[1]].sprint == s2.id
+
+
+def test_copy_paste_duplicate_and_csv_carry_task_tracking(window, tmp_path, monkeypatch):
+    import csv
+    from flowboard import clipboard
+    from flowboard.canvas import FlowScene
+    from flowboard.model import Project
+    p, S = window.project, window.scene
+    nid = next(n.id for n in p.nodes.values() if n.is_task)
+    p.add_label("Welding", "#E11D48")
+    p.update_node(nid, priority="urgent", labels=["Welding"], notes="TIG",
+                  checklist=[["tack", True], ["weld", False]])
+    p.set_done([nid])
+    payload = clipboard.items_to_json(p, {nid}, set())
+    other = Project()                                   # paste into a different board
+    new = clipboard.add_items(FlowScene(other), payload)
+    n = other.nodes[new[0]]
+    assert (n.priority, n.labels, n.notes, n.status) == ("urgent", ["Welding"], "TIG", "done")
+    assert other.label_color("Welding") == "#E11D48" and n.done_on == p.nodes[nid].done_on
+    S.select_ids([nid])
+    S.duplicate_selected()                             # a duplicate starts fresh but keeps details
+    dup = p.nodes[S.selected_node_ids()[0]]
+    assert dup.priority == "urgent" and dup.status == "todo" and dup.checklist[0] == ["tack", False]
+    out = str(tmp_path / "tasks.csv")
+    from PySide6.QtWidgets import QFileDialog
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *a, **k: (out, ""))
+    window.export_csv()
+    rows = list(csv.DictReader(open(out, encoding="utf-8-sig")))
+    row = next(r for r in rows if int(r["ID"]) == nid)
+    assert (row["Progress"], row["Priority"], row["Labels"], row["Checklist"]) == \
+           ("Completed", "Urgent", "Welding", "1/2")
