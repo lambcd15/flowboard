@@ -97,7 +97,27 @@ class SyncController(QObject):
         """Called after a board is opened: join in if it's a shared one."""
         self.stop()
         if path and sync.is_shared(path):
+            other = self.window_sharing(path)
+            if other is not None:
+                # one window per shared board, or both would write the same changes file
+                QMessageBox.information(self.w, "Shared board",
+                                        "That shared board is already open in another window.")
+                other.raise_()
+                other.activateWindow()
+                QTimer.singleShot(0, self.w.new_board)
+                return
             self.start(path)
+
+    def window_sharing(self, path: str):
+        """Another window that is already syncing this board, if any."""
+        from .main_window import WINDOWS
+        target = os.path.normcase(os.path.abspath(path))
+        for win in WINDOWS:
+            ctl = getattr(win, "sync", None)
+            if win is not self.w and ctl is not None and ctl.session is not None \
+                    and os.path.normcase(ctl.session.path) == target:
+                return win
+        return None
 
     def start(self, path: str):
         s = sync.SyncSession(self.w.project, path, self.actor(), self.my_name())

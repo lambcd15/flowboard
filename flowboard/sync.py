@@ -40,6 +40,11 @@ import uuid
 from datetime import datetime, timezone
 
 COLLECTIONS = ("nodes", "edges", "people", "sections", "sprints")
+# How each person looks at the board is their own business: these never sync.
+PERSONAL_SETTINGS = {"gantt_day_width", "gantt_text_scale", "gantt_start", "gantt_end",
+                     "gantt_color_by", "snap", "show_schedule", "show_people", "show_ticks",
+                     "box_date_style"}
+PERSONAL_FIELDS = {("sections", "collapsed")}     # collapsing a Gantt section is a view choice
 SYNC_SUFFIX = "-sync"
 PRESENCE_SECONDS = 30           # how often to say "I'm here"
 AWAY_SECONDS = 150              # not seen for this long = not here now
@@ -112,11 +117,11 @@ def diff(old: dict, new: dict) -> list[dict]:
             ops.append({"k": c, "id": i, "op": "del"})
         for i in a.keys() & b.keys():
             for f, v in b[i].items():
-                if a[i].get(f) != v:
+                if a[i].get(f) != v and (c, f) not in PERSONAL_FIELDS:
                     ops.append({"k": c, "id": i, "op": "set", "f": f, "v": v})
     sa, sb = old.get("settings", {}), new.get("settings", {})
     for f, v in sb.items():
-        if sa.get(f) != v:
+        if sa.get(f) != v and f not in PERSONAL_SETTINGS:
             ops.append({"k": "settings", "id": None, "op": "set", "f": f, "v": v})
     return ops
 
@@ -133,6 +138,8 @@ class Merger:
     def apply(self, op: dict) -> bool:
         """Apply one edit if it's the newest for what it touches; True if it changed anything."""
         t, k, i = op.get("t", ""), op.get("k"), op.get("id")
+        if (k == "settings" and op.get("f") in PERSONAL_SETTINGS) or (k, op.get("f")) in PERSONAL_FIELDS:
+            return False                           # (from an older version: ignore)
         if k == "settings":
             key = ("settings", None, op["f"])
             if t <= self.stamps.get(key, ""):
@@ -397,7 +404,16 @@ class SyncSession:
                 apply_plain(st, changed)
                 stack[k] = to_project_dict(st, snap.get("next_id", 1))
         keep_next = p._next_id
-        p._load_dict(to_project_dict(self.merger.state, keep_next))
+        merged = to_project_dict(self.merger.state, keep_next)
+        mine = p.to_dict()
+        for f in PERSONAL_SETTINGS:                # my zoom, date range, text size... stay mine
+            if f in mine["settings"]:
+                merged["settings"][f] = mine["settings"][f]
+        collapsed = {s["id"]: s.get("collapsed") for s in mine.get("sections", [])}
+        for s in merged.get("sections", []):
+            if s["id"] in collapsed:
+                s["collapsed"] = collapsed[s["id"]]
+        p._load_dict(merged)
         p._next_id = max(p._next_id, keep_next)
         p.reset.emit()
         p.changed.emit()

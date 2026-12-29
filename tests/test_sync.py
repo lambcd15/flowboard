@@ -222,3 +222,22 @@ def test_window_shares_and_merges_another_persons_edits(tmp_path, monkeypatch):
     w.sync.stop()
     assert not w.sync.active
     w.close()
+
+
+def test_personal_view_settings_do_not_sync(tmp_path):
+    path = shared_board(tmp_path)
+    clock = FakeTime()
+    chris, cs = person(path, "chris", clock)
+    sam, ss = person(path, "sam", clock)
+    sec = chris.add_section("Fabrication")
+    cs.push()
+    ss.pull()
+    chris.set_settings(gantt_day_width=5, gantt_text_scale=1.5, show_ticks=False, title="Rig")
+    chris.update_section(sec.id, collapsed=True)
+    cs.push()
+    sam.set_settings(gantt_day_width=36)
+    ss.pull()
+    assert sam.settings.title == "Rig"                       # board settings do sync
+    assert sam.settings.gantt_day_width == 36                # my zoom stays mine
+    assert sam.settings.gantt_text_scale == 1.0 and sam.settings.show_ticks is True
+    assert sam.sections[sec.id].collapsed is False
