@@ -88,6 +88,7 @@ class Node:
     labels: list = field(default_factory=list)      # label names (colours in Settings.labels)
     checklist: list = field(default_factory=list)   # [[text, done], ...]
     notes: str = ""               # longer description, shown in the side panel
+    sprint: int | None = None     # sprint id (None = backlog)
 
     @property
     def done(self) -> bool:
@@ -129,6 +130,42 @@ class Section:
     color: str = "#64748B"
     collapsed: bool = False
     order: float = 0.0
+
+
+SPRINT_STATES = {"planned": "Planned", "active": "Active", "closed": "Completed"}
+
+
+@dataclass
+class Sprint:
+    """A time-box of work: tasks are pulled in from the backlog, worked on
+    between start and end, and whatever isn't finished moves on when the
+    sprint is completed."""
+    id: int
+    name: str
+    start: date
+    end: date
+    goal: str = ""
+    state: str = "planned"        # see SPRINT_STATES
+    # filled in when the sprint is completed, so its burndown and velocity
+    # can still be worked out after unfinished tasks have moved on:
+    members: list = field(default_factory=list)   # task ids that were in it
+    closed_on: date | None = None
+
+
+def _sprint_to_dict(s: Sprint) -> dict:
+    d = asdict(s)
+    for k in ("start", "end", "closed_on"):
+        d[k] = getattr(s, k).isoformat() if getattr(s, k) else None
+    return d
+
+
+def _sprint_from_dict(d: dict) -> Sprint:
+    d = {k: v for k, v in d.items() if k in {f.name for f in fields(Sprint)}}
+    for k in ("start", "end", "closed_on"):
+        if isinstance(d.get(k), str):
+            d[k] = date.fromisoformat(d[k])
+    d["members"] = list(d.get("members", []))
+    return Sprint(**d)
 
 
 def strong_color(hex_color: str) -> str | None:
@@ -203,6 +240,7 @@ class Project(QObject):
     edge_removed = Signal(int)
     people_changed = Signal()
     sections_changed = Signal()
+    sprints_changed = Signal()
     settings_changed = Signal()
     reset = Signal()              # everything replaced (open / undo / redo)
     changed = Signal()            # any change at all
@@ -226,6 +264,7 @@ class Project(QObject):
         self.edges: dict[int, Edge] = {}
         self.people: dict[int, Person] = {}
         self.sections: dict[int, Section] = {}
+        self.sprints: dict[int, Sprint] = {}
         self.settings = Settings()
         self._next_id = 1
 
@@ -263,6 +302,7 @@ class Project(QObject):
             "settings": asdict(self.settings),
             "people": [asdict(p) for p in self.people.values()],
             "sections": [asdict(s) for s in self.sections.values()],
+            "sprints": [_sprint_to_dict(s) for s in self.sprints.values()],
             "nodes": [_node_to_dict(n) for n in self.nodes.values()],
             "edges": [asdict(e) for e in self.edges.values()],
         }
@@ -277,11 +317,16 @@ class Project(QObject):
         for sd in data.get("sections", []):
             sec = Section(**{k: v for k, v in sd.items() if k in known_s})
             self.sections[sec.id] = sec
+        for sd in data.get("sprints", []):
+            sp = _sprint_from_dict(sd)
+            self.sprints[sp.id] = sp
         for nd in data.get("nodes", []):
             n = _node_from_dict(nd)
             n.people = [pid for pid in n.people if pid in self.people]
             if n.section not in self.sections:
                 n.section = None
+            if n.sprint not in self.sprints:
+                n.sprint = None
             self.nodes[n.id] = n
         known_e = {f.name for f in fields(Edge)}
         for ed in data.get("edges", []):
@@ -291,7 +336,8 @@ class Project(QObject):
                 self.edges[e.id] = e
         if not data.get("layered", True):
             self.restack_legacy()
-        all_ids = list(self.nodes) + list(self.edges) + list(self.people) + list(self.sections)
+        all_ids = (list(self.nodes) + list(self.edges) + list(self.people) + list(self.sections)
+                   + list(self.sprints))
         self._next_id = max([data.get("next_id", 1)] + [i + 1 for i in all_ids])
 
     def save(self, path: str | None = None):
@@ -737,6 +783,150 @@ class Project(QObject):
                 self.node_changed.emit(n.id)
         self.sections_changed.emit()
         self._touched()
+
+    # ------------------------------------------------------------- sprints
+    def ordered_sprints(self, include_closed=True) -> list[Sprint]:
+        return sorted((s for s in self.sprints.values() if include_closed or s.state != "closed"),
+                      key=lambda s: (s.start, s.id))
+
+    def active_sprint(self) -> Sprint | None:
+        act = [s for s in self.ordered_sprints() if s.state == "active"]
+        return act[0] if act else None
+
+    def add_sprint(self, name: str | None = None, start: date | None = None,
+                   weeks: int = 2, goal: str = "") -> Sprint:
+        """A new sprint, by default starting the Monday after the last one
+        ends (or this Monday) and running `weeks` weeks to a Friday."""
+        from datetime import timedelta
+        last = max((s.end for s in self.sprints.values()), default=None)
+        if start is None:
+            if last is None:                        # first sprint: this week's Monday
+                start = date.today() - timedelta(days=date.today().weekday())
+            else:                                   # the first Monday after the last sprint
+                base = last + timedelta(days=1)
+                start = base + timedelta(days=(7 - base.weekday()) % 7)
+        end = start + timedelta(days=7 * max(1, weeks) - 3)       # Friday of the last week
+        self._checkpoint()
+        sp = Sprint(self._new_id(), (name or f"Sprint {len(self.sprints) + 1}").strip(),
+                    start, max(start, end), goal)
+        self.sprints[sp.id] = sp
+        self.sprints_changed.emit()
+        self._touched()
+        return sp
+
+    def update_sprint(self, sid: int, undoable=True, **changes):
+        sp = self.sprints.get(sid)
+        if not sp:
+            return
+        if "state" in changes and changes["state"] not in SPRINT_STATES:
+            changes.pop("state")
+        diff = {k: v for k, v in changes.items() if getattr(sp, k) != v}
+        if not diff:
+            return
+        if undoable:
+            self._checkpoint(("sprint", sid))
+        for k, v in diff.items():
+            setattr(sp, k, v)
+        if sp.end < sp.start:
+            sp.end = sp.start
+        self.sprints_changed.emit()
+        self._touched()
+
+    def delete_sprint(self, sid: int):
+        """Remove a sprint; its tasks go back to the backlog."""
+        if sid not in self.sprints:
+            return
+        self._checkpoint()
+        del self.sprints[sid]
+        for n in self.nodes.values():
+            if n.sprint == sid:
+                n.sprint = None
+                self.node_changed.emit(n.id)
+        self.sprints_changed.emit()
+        self._touched()
+
+    def sprint_tasks(self, sid: int) -> list[int]:
+        """Tasks in a sprint: those assigned to it now, plus (for a completed
+        sprint) those that were in it when it was completed."""
+        sp = self.sprints.get(sid)
+        now = [n.id for n in self.nodes.values() if n.is_task and n.sprint == sid]
+        if sp and sp.state == "closed":
+            now += [i for i in sp.members if i in self.nodes and i not in now]
+        return now
+
+    def start_sprint(self, sid: int):
+        """Make this the active sprint (only one at a time)."""
+        with self.batch():
+            for s in self.sprints.values():
+                if s.state == "active" and s.id != sid:
+                    self.update_sprint(s.id, state="planned")
+            self.update_sprint(sid, state="active")
+
+    def complete_sprint(self, sid: int, move_to: int | None = None) -> list[int]:
+        """Close a sprint.  Unfinished tasks move to `move_to` (another sprint,
+        or None for the backlog).  Returns the ids that moved."""
+        sp = self.sprints.get(sid)
+        if not sp:
+            return []
+        tasks = self.sprint_tasks(sid)
+        unfinished = [i for i in tasks if not self.nodes[i].done]
+        with self.batch():
+            self.update_sprint(sid, state="closed", members=list(tasks), closed_on=date.today())
+            if move_to == sid:
+                move_to = None
+            self.update_many({i: {"sprint": move_to} for i in unfinished})
+        return unfinished
+
+    def sprint_done(self, sid: int) -> list[int]:
+        """Tasks finished in the sprint (for a completed sprint: finished by the
+        day it was completed, not later in another sprint)."""
+        sp = self.sprints.get(sid)
+        out = []
+        for i in self.sprint_tasks(sid):
+            n = self.nodes[i]
+            if n.done and not (sp and sp.state == "closed" and sp.closed_on and n.done_on
+                               and n.done_on > sp.closed_on):
+                out.append(i)
+        return out
+
+    def task_effort(self, nid: int, measure: str = "days") -> float:
+        """How much work a task counts for: its working days, or 1 per task."""
+        return 1.0 if measure == "tasks" else float(max(1, self.nodes[nid].duration))
+
+    def burndown(self, sid: int, measure: str = "days", today: date | None = None):
+        """[(day, remaining or None for the future, ideal)] for each day of the
+        sprint.  Work is done on the day a task was ticked off (done_on)."""
+        from datetime import timedelta
+        sp = self.sprints[sid]
+        today = today or date.today()
+        tasks = self.sprint_tasks(sid)
+        total = sum(self.task_effort(i, measure) for i in tasks)
+        cal = self.calendar()
+        days = [sp.start + timedelta(days=k) for k in range((sp.end - sp.start).days + 1)]
+        work = [d for d in days if cal.is_workday(d)] or days
+        out = []
+        for d in days:
+            k = sum(1 for w in work if w <= d)            # working days elapsed by end of d
+            ideal = total * max(0.0, 1 - k / len(work))
+            if d > today and sp.state != "closed":
+                out.append((d, None, ideal))
+                continue
+            done = sum(self.task_effort(i, measure) for i in tasks
+                       if self.nodes[i].done and self.nodes[i].done_on and self.nodes[i].done_on <= d)
+            out.append((d, total - done, ideal))
+        return out
+
+    def velocity(self, measure: str = "days") -> list[tuple[str, float, float]]:
+        """[(sprint name, committed, completed)] for completed sprints, oldest first."""
+        out = []
+        for sp in self.ordered_sprints():
+            if sp.state != "closed":
+                continue
+            tasks = self.sprint_tasks(sp.id)
+            committed = sum(self.task_effort(i, measure) for i in tasks)
+            done = sum(self.task_effort(i, measure) for i in self.sprint_done(sp.id))
+            out.append((sp.name, committed, done))
+        return out
 
     def move_section(self, sid: int, delta: int):
         order = self.ordered_sections()

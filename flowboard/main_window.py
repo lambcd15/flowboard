@@ -155,6 +155,7 @@ class MainWindow(QMainWindow):
         self.gantt.show_on_flowchart.connect(self.show_on_flowchart)
         self.tasks.show_on_flowchart.connect(self.show_on_flowchart)
         self.tasks.message.connect(self.status)
+        self.tasks.sprints.show_sprint_tasks.connect(self.show_sprint_tasks)
         self.apply_filter()
         self.gantt.place_on_flowchart.connect(self.place_on_flowchart)
         # one connection highlight, shown on both pages
@@ -449,6 +450,13 @@ class MainWindow(QMainWindow):
         self.gantt.set_visible(ids)
         self.scene.set_filter_ids(ids)
         self.tasks.set_visible(ids)
+
+    def show_sprint_tasks(self, sid: int):
+        """Filter every page to one sprint and show its board."""
+        self.filter_bar.set_filter(self.filter_bar.filter.copy(sprints={sid}))
+        self.tasks.view_buttons.button(1).setChecked(True)
+        self.tasks._view_changed(1)
+        self.tasks._set_group("status")
 
     def focus_search(self):
         self.filter_bar.search.setFocus()

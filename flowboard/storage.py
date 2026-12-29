@@ -8,8 +8,9 @@ SQLite tool (e.g. "DB Browser for SQLite") or queried from Python:
     nodes(id, kind, x, y, w, h, text, color, font_size, z,
           in_gantt, start_date, duration, progress, on_flow, section_id,
           deadline, show_dates, gantt_row, line, outline, align,
-          status, done_on, priority, labels, checklist, notes)
+          status, done_on, priority, labels, checklist, notes, sprint_id)
     sections(id, name, color, collapsed, sort_order)   Gantt sections
+    sprints(id, name, start_date, end_date, goal, state, members, closed_on)
     node_people(node_id, person_id)       who is assigned to which box
     edges(id, src, dst, label, color, style, dependency, points, link, lag)
 
@@ -25,11 +26,11 @@ import os
 import shutil
 import sqlite3
 
-SCHEMA_VERSION = 10  # 2: sections, Gantt-only tasks; 3: due dates; 4: hand-routed arrows; 5: row order;
+SCHEMA_VERSION = 11  # 2: sections, Gantt-only tasks; 3: due dates; 4: hand-routed arrows; 5: row order;
                      # 6: parallel links and overlaps; 7: boundaries and line styles;
                      # 8: custom boundary outlines; 9: arrows join the stacking order,
                      #    boundary title position; 10: task tracking (status, priority,
-                     #    labels, checklist, notes)
+                     #    labels, checklist, notes); 11: sprints
 
 SCHEMA = """
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -63,7 +64,18 @@ CREATE TABLE nodes (
     priority TEXT NOT NULL DEFAULT 'medium',-- 'urgent', 'important', 'medium' or 'low'
     labels TEXT NOT NULL DEFAULT '[]',      -- JSON list of label names
     checklist TEXT NOT NULL DEFAULT '[]',   -- JSON [[text, done], ...]
-    notes TEXT NOT NULL DEFAULT ''          -- longer description
+    notes TEXT NOT NULL DEFAULT '',         -- longer description
+    sprint_id INTEGER REFERENCES sprints(id) ON DELETE SET NULL   -- NULL = backlog
+);
+CREATE TABLE sprints (
+    id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL,
+    start_date TEXT NOT NULL,               -- ISO dates, inclusive
+    end_date TEXT NOT NULL,
+    goal TEXT NOT NULL DEFAULT '',
+    state TEXT NOT NULL DEFAULT 'planned',  -- 'planned', 'active' or 'closed'
+    members TEXT NOT NULL DEFAULT '[]',     -- JSON task ids, recorded when completed
+    closed_on TEXT                          -- ISO date it was completed, or NULL
 );
 CREATE TABLE sections (
     id INTEGER PRIMARY KEY,
@@ -96,7 +108,7 @@ CREATE TABLE edges (
 NODE_COLS = ["id", "kind", "x", "y", "w", "h", "text", "color", "font_size", "z",
              "in_gantt", "start", "duration", "progress", "on_flow", "section",
              "deadline", "show_dates", "row", "line", "outline", "align",
-             "status", "done_on", "priority", "labels", "checklist", "notes"]
+             "status", "done_on", "priority", "labels", "checklist", "notes", "sprint"]
 JSON_COLS = {"outline", "labels", "checklist"}      # stored as JSON text
 BOOL_COLS = {"in_gantt", "on_flow"}
 EDGE_COLS = ["id", "src", "dst", "label", "color", "style", "dependency", "points", "link", "lag",
@@ -117,6 +129,10 @@ def save(data: dict, path: str) -> None:
                         [(k, json.dumps(v)) for k, v in meta.items()])
         con.executemany("INSERT INTO people VALUES (?, ?, ?)",
                         [(p["id"], p["name"], p["color"]) for p in data["people"]])
+        con.executemany("INSERT INTO sprints VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                        [(s["id"], s["name"], s["start"], s["end"], s.get("goal", ""),
+                          s.get("state", "planned"), json.dumps(s.get("members", [])),
+                          s.get("closed_on")) for s in data.get("sprints", [])])
         con.executemany("INSERT INTO sections VALUES (?, ?, ?, ?, ?)",
                         [(s["id"], s["name"], s["color"], int(s["collapsed"]), s["order"])
                          for s in data.get("sections", [])])
@@ -160,6 +176,12 @@ def load(path: str) -> dict:
             sections = [{"id": r["id"], "name": r["name"], "color": r["color"],
                          "collapsed": bool(r["collapsed"]), "order": r["sort_order"]}
                         for r in con.execute("SELECT * FROM sections")]
+        sprints = []
+        if "sprints" in tables:
+            sprints = [{"id": r["id"], "name": r["name"], "start": r["start_date"],
+                        "end": r["end_date"], "goal": r["goal"], "state": r["state"],
+                        "members": json.loads(r["members"] or "[]"), "closed_on": r["closed_on"]}
+                       for r in con.execute("SELECT * FROM sprints")]
         nodes = []
         for r in con.execute("SELECT * FROM nodes ORDER BY z, id"):
             n = dict(r)
@@ -167,6 +189,7 @@ def load(path: str) -> dict:
             n["in_gantt"] = bool(n["in_gantt"])
             n["on_flow"] = bool(n.get("on_flow", 1))      # missing in version 1 files
             n["section"] = n.pop("section_id", None)
+            n["sprint"] = n.pop("sprint_id", None)          # missing before version 11
             n.setdefault("deadline", None)                 # missing before version 3
             n.setdefault("show_dates", "default")
             n["row"] = n.pop("gantt_row", None)            # missing before version 5
@@ -194,4 +217,5 @@ def load(path: str) -> dict:
         con.close()
     return {"next_id": meta.get("next_id", 1), "settings": settings,
             "layered": version >= 9,       # older files get their stacking worked out
-            "people": people, "sections": sections, "nodes": nodes, "edges": edges}
+            "people": people, "sections": sections, "sprints": sprints,
+            "nodes": nodes, "edges": edges}

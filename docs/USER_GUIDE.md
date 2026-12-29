@@ -298,6 +298,19 @@ The third tab, **Tasks** (**Ctrl+3**), shows every task the way Planner does.
 * **Details** (on the right): name, section, people, start and due dates, plus progress, priority, labels, checklist and notes. *Show on flowchart* jumps to the box.
 * Tasks added here live in the Gantt chart. Put them on the flowchart from the Gantt (right-click → *Put on flowchart*) whenever you like.
 
+### Sprints
+
+Sprints are short, fixed periods of work (two weeks by default). You pull tasks into a sprint from the backlog, work through them, and move whatever isn't finished on at the end. Open them from Tasks page → **Sprints**.
+
+* **+ Sprint** adds a sprint starting the Monday after the last one and ending on the Friday two weeks later. Rename it, change its dates and write its **goal** on the right.
+* **Put tasks in a sprint:** on the **Board**, choose *Group by → Sprint* and drag cards from *Backlog* into a sprint's column. You can also pick the sprint in a task's details. Tasks in no sprint are the **backlog**.
+* **Start** makes a sprint the active one (only one at a time). The Filter menu's *Current sprint* always means the active one.
+* **Complete…** closes the sprint and asks where its unfinished tasks should go: the next sprint or the backlog. The sprint remembers what was in it, so its burndown and velocity still make sense afterwards. Completed sprints' tasks leave the board.
+* **Burndown:** for the selected sprint, the blue line is the work left at the end of each day, and the grey dashed line is the ideal pace (flat over weekends and holidays). Work counts as done on the day a task was ticked off. Count work in **working days** (each task's duration) or in **tasks**.
+* **Velocity:** for each completed sprint, how much was committed (grey) and how much was finished (blue), with the average. Use it to judge how much to put in the next sprint.
+* **Show its tasks** filters every page to the sprint and opens its board.
+* **Delete** removes a sprint and sends its tasks back to the backlog.
+
 ### Month views
 
 * **Calendar** (Tasks page → *Calendar*): a month at a time, Monday first, like Planner's *Schedule*.
@@ -343,7 +356,8 @@ A `.flow` file is an SQLite database. You can open it with the free *DB Browser 
 
 | Table | Contents |
 |---|---|
-| `nodes` | Boxes, notes and Gantt-only tasks: position, size, text, colour, `start_date`, `duration` (working days), `progress`, `in_gantt`, `on_flow` (0 = Gantt-only), `section_id`, `deadline` (due date), `show_dates`, `gantt_row` (hand-set row order), `status` (todo / doing / done), `done_on`, `priority`, `labels` and `checklist` (JSON), `notes` |
+| `nodes` | Boxes, notes and Gantt-only tasks: position, size, text, colour, `start_date`, `duration` (working days), `progress`, `in_gantt`, `on_flow` (0 = Gantt-only), `section_id`, `deadline` (due date), `show_dates`, `gantt_row` (hand-set row order), `status` (todo / doing / done), `done_on`, `priority`, `labels` and `checklist` (JSON), `notes`, `sprint_id` |
+| `sprints` | Sprints: name, `start_date`, `end_date`, `goal`, `state` (planned / active / closed), `members` (JSON task ids, recorded when completed), `closed_on` |
 | `sections` | Gantt sections: name, colour, `collapsed`, `sort_order` |
 | `edges` | Arrows: `src` → `dst` node ids, label, colour, route style, `dependency` flag, `points` (JSON bends of a hand-routed arrow) |
 | `people` | Name and colour |
@@ -394,6 +408,7 @@ The tests cover working-day maths, dependency ordering and loops, auto-schedulin
 | `flowboard/tasks.py` | The Tasks page (list, board, details) and the search / filter bar |
 | `flowboard/calendar_view.py` | The month calendar on the Tasks page |
 | `flowboard/months.py` | Month maths and calendar bar stacking (pure Python) |
+| `flowboard/sprints_view.py` | Sprints: list, editor, complete dialog, burndown and velocity charts |
 | `flowboard/gantt.py` | Gantt table, interactive chart, and the painter shared with export |
 | `flowboard/layout.py` | Auto-layout used when Gantt tasks are put on the flowchart (pure Python) |
 | `flowboard/export.py` | PDF/SVG/print with page sizes, fit or tiled |

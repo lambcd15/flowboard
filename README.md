@@ -75,6 +75,7 @@ Clients understand a picture faster than a spreadsheet, and you need dates and p
 - **Priority** (Urgent, Important, Medium, Low) as a badge on the box
 - Coloured **labels** shared across the board, a **checklist** inside each task, and **notes**
 - A **Tasks** page (Ctrl+3) with a Planner-style **board**, where you drag cards between columns grouped by section, progress, priority, person, label or due date, and a sortable **list**
+- **Sprints:** plan two-week sprints from a backlog, start and complete them (unfinished work rolls over), with a **burndown** chart and **velocity** across sprints
 - **Month views:** a **calendar** grid where you drag tasks to new days, and the Gantt **one month at a time** (◀ Month ▶)
 - **Search and filters** (Ctrl+F) by progress, due date, priority, people, labels and section, applied to every page at once
 
@@ -97,6 +98,7 @@ Clients understand a picture faster than a spreadsheet, and you need dates and p
 
 | Date | Feature |
 |---|---|
+| 29 Dec 2026 | **Sprints**: backlog, sprint board, start and complete (unfinished tasks roll over), **burndown** and **velocity** charts |
 | 29 Dec 2026 | **Month views**: a Planner-style **calendar** (drag tasks to new days, double-click to add) and the **Gantt by month** with ◀ ▶ |
 | 29 Dec 2026 | **Tasks page** with Planner-style **board** and **list** views, and **search and filters** that apply to the flowchart, Gantt and Tasks pages together |
 | 29 Dec 2026 | **Tick tasks off** with Planner-style progress (Not started, In progress, Completed), plus **priority**, coloured **labels**, **checklists** and **notes** on every task |
@@ -226,6 +228,7 @@ The two pages never talk to each other directly. Both edit the `Project`, and bo
 | `flowboard/tasks.py` | The Tasks page (list, board, details) and the search / filter bar |
 | `flowboard/calendar_view.py` | The month calendar on the Tasks page |
 | `flowboard/months.py` | Month maths and calendar bar stacking (pure Python) |
+| `flowboard/sprints_view.py` | Sprints: list, editor, complete dialog, burndown and velocity charts |
 | `flowboard/gantt.py` | Gantt table, interactive chart, the painter shared with export |
 | `flowboard/export.py` | PDF/SVG/print, fit to one page or across pages |
 
