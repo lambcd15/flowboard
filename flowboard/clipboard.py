@@ -26,7 +26,8 @@ IMAGE_SCALE = 3          # picture size compared with the board at 100% zoom
 MAX_SIDE = 12000         # keep the picture within what other apps will take
 
 NODE_FIELDS = ("kind", "x", "y", "w", "h", "text", "color", "font_size", "z", "in_gantt", "start",
-               "duration", "progress", "deadline", "show_dates", "line", "outline", "align")
+               "duration", "progress", "deadline", "show_dates", "line", "outline", "align",
+               "status", "done_on", "priority", "labels", "checklist", "notes")
 EDGE_FIELDS = ("label", "color", "style", "dependency", "link", "lag", "line", "points", "z")
 
 
@@ -55,6 +56,7 @@ def items_to_json(project, nodes, edges) -> dict:
                        for p in n.people if p in project.people]
         sec = project.sections.get(n.section) if n.section is not None else None
         d["section"] = sec.name if sec else None
+        d["label_colors"] = {name: project.label_color(name) for name in n.labels}
         out_nodes.append(d)
     out_edges = []
     for i in sorted(edges, key=lambda i: project.edges[i].z):
@@ -153,8 +155,11 @@ def add_items(scene, payload: dict, at: QPointF | None = None, offset: float = 3
     with p.batch():
         for n in ns:
             vals = {k: n[k] for k in NODE_FIELDS if k in n and k not in ("kind", "x", "y", "z")}
-            for k in ("start", "deadline"):
-                vals[k] = date.fromisoformat(vals[k]) if vals.get(k) else None
+            for k in ("start", "deadline", "done_on"):
+                if k in vals:
+                    vals[k] = date.fromisoformat(vals[k]) if vals.get(k) else None
+            for name, color in n.get("label_colors", {}).items():   # labels from another board
+                p.add_label(name, color)
             pids = []
             for person in n.get("people", []):
                 if person["name"] not in people:           # pasted from another board

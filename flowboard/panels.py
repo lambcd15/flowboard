@@ -820,6 +820,12 @@ Click a link line + <b>Del</b> to delete it<br>
 <b>Ctrl+N / O / S</b> new / open / save · <b>Ctrl+E</b> export PDF/SVG<br>
 <b>Ctrl+Shift+N</b> new window · <b>Ctrl+W</b> close window<br>
 <b>Ctrl+Shift+P</b> people · <b>Ctrl+,</b> board settings<br><br>
+<b>Tasks page (Ctrl+3)</b><br>
+<b>List</b> · <b>Board</b> (drag cards between columns) · <b>Calendar</b> · <b>Sprints</b><br>
+Tick a card's circle to complete it · double-click a calendar day to add a task<br><br>
+<b>Sharing</b><br>
+File → Sharing → <b>Share via a shared folder…</b> (OneDrive, Teams…)<br>
+<b>F5</b> sync now · <b>My tasks</b> beside the search box<br><br>
 <b>F1</b> shows every shortcut.
 """
 
@@ -884,6 +890,8 @@ SHORTCUTS_HTML = """
 <tr><td><b>Ctrl+N / Ctrl+O / Ctrl+S</b></td><td>New / Open / Save</td></tr>
 <tr><td><b>Ctrl+Shift+S</b></td><td>Save as</td></tr>
 <tr><td><b>Ctrl+Shift+P</b></td><td>People</td></tr>
+<tr><td><b>F5</b></td><td>Sync now (a shared board)</td></tr>
+<tr><td><b>PgUp / PgDn</b></td><td>Previous / next month (Tasks → Calendar)</td></tr>
 <tr><td><b>Ctrl+,</b></td><td>Board settings</td></tr>
 <tr><td><b>Ctrl+Shift+N / Ctrl+Shift+O</b></td><td>New window / Open a board in a new window</td></tr>
 <tr><td><b>Ctrl+W</b></td><td>Close this window (Ctrl+Q quits and remembers every open board)</td></tr>

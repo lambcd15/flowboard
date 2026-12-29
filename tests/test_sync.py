@@ -180,9 +180,8 @@ def test_clock_orders_edits():
 
 # ---------------------------------------------------------------- in the window
 def test_window_shares_and_merges_another_persons_edits(tmp_path, monkeypatch):
-    import pytest
     from PySide6.QtWidgets import QApplication
-    app = QApplication.instance() or QApplication([])
+    QApplication.instance() or QApplication([])
     from flowboard.main_window import MainWindow
     from flowboard.sync_ui import SyncController
     monkeypatch.setattr(SyncController, "busy", lambda self: False)
