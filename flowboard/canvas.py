@@ -239,6 +239,9 @@ class NodeItem(QGraphicsItem):
         role = self.flow.highlight_role("n", self.node_id)
         if self.flow.highlight and role is None:
             p.setOpacity(HL_DIM)
+        elif (self.flow.filter_ids is not None and n.is_task and self.node_id not in self.flow.filter_ids
+              and not exporting):
+            p.setOpacity(HL_DIM)               # filtered out by the search / filter bar
         rings = {"origin": [HL_ORIGIN], "up": [HL_UP], "down": [HL_DOWN],
                  "both": [HL_UP, HL_DOWN], "inside": [HL_IN]}.get(role, [])
         for k, col in enumerate(rings):
@@ -1266,6 +1269,7 @@ class FlowScene(QGraphicsScene):
         self.connect_mode = False
         self.sel_order: list[tuple[str, int]] = []
         self.highlight: dict | None = None     # see highlight_connections()
+        self.filter_ids: set | None = None     # tasks the search/filter lets through (None = all)
         self._syncing = False
         self._editor: InlineEditor | None = None
         self._peek: QGraphicsPathItem | None = None   # outline shown while picking from a list
@@ -1342,6 +1346,14 @@ class FlowScene(QGraphicsScene):
             bits.append(f"downstream {len(dn)} (green)")
         self.message.emit(("Connected – " + ", ".join(bits) +
                            (" · direct links only" if direct else "") + ".  Esc clears."))
+
+    def set_filter_ids(self, ids):
+        """Fade back task boxes the search / filter bar doesn't match."""
+        ids = None if ids is None else set(ids)
+        if ids != self.filter_ids:
+            self.filter_ids = ids
+            for it in self.node_items.values():
+                it.update()
 
     def highlight_frame(self, fid: int, links=True):
         """Highlight everything inside a boundary (blue) and dim the rest.

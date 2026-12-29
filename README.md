@@ -74,6 +74,8 @@ Clients understand a picture faster than a spreadsheet, and you need dates and p
 - **Tick tasks off** on the flowchart (click the circle on a box, or press **X**) or in the Gantt's **Done** column. Progress shows as *Not started*, *In progress* or *Completed*, kept in step with % done, and the date each task was completed is recorded
 - **Priority** (Urgent, Important, Medium, Low) as a badge on the box
 - Coloured **labels** shared across the board, a **checklist** inside each task, and **notes**
+- A **Tasks** page (Ctrl+3) with a Planner-style **board**, where you drag cards between columns grouped by section, progress, priority, person, label or due date, and a sortable **list**
+- **Search and filters** (Ctrl+F) by progress, due date, priority, people, labels and section, applied to every page at once
 
 <p align="center">
   <img src="docs/images/gantt.png" alt="Gantt page with collapsible sections, a late task hatched in red and due-date flags" width="100%">
@@ -94,6 +96,7 @@ Clients understand a picture faster than a spreadsheet, and you need dates and p
 
 | Date | Feature |
 |---|---|
+| 29 Dec 2026 | **Tasks page** with Planner-style **board** and **list** views, and **search and filters** that apply to the flowchart, Gantt and Tasks pages together |
 | 29 Dec 2026 | **Tick tasks off** with Planner-style progress (Not started, In progress, Completed), plus **priority**, coloured **labels**, **checklists** and **notes** on every task |
 | 10 Dec 2026 | **Front / back ordering for everything**: boxes, notes, boundaries and arrows share one stacking order, with one-step forward/backward (Ctrl+] / Ctrl+[) |
 | 10 Dec 2026 | **Alt+click to pick overlapping things** from a list, as in KiCad (hover to see each one) |
@@ -217,6 +220,8 @@ The two pages never talk to each other directly. Both edit the `Project`, and bo
 | `flowboard/storage.py` | Crash-safe SQLite save/load, schema versions |
 | `flowboard/canvas.py` | The board: items, zoom, pan, keyboard, selection |
 | `flowboard/tracking.py` | Progress, priority, labels, checklist and notes editors, and the labels dialog |
+| `flowboard/filters.py` | Search and filter rules, due-date windows and board buckets (pure Python) |
+| `flowboard/tasks.py` | The Tasks page (list, board, details) and the search / filter bar |
 | `flowboard/gantt.py` | Gantt table, interactive chart, the painter shared with export |
 | `flowboard/export.py` | PDF/SVG/print, fit to one page or across pages |
 

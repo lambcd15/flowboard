@@ -196,10 +196,12 @@ class TrackingBox(QGroupBox):
                 b.setStyleSheet(chip_style(color, on))
                 b.toggled.connect(lambda on, nm=name, btn=b, c=color: self._toggle_label(nm, on, btn, c))
                 self.chips.addWidget(b)
+                b.show()                 # widgets added to a shown parent start hidden
             if not self.project.settings.labels:
                 hint = QLabel("No labels yet: type one below")
                 hint.setStyleSheet("color: #6B7280;")
                 self.chips.addWidget(hint)
+                hint.show()
             self.chips_host.updateGeometry()
             single = len(self.ids) == 1
             for w in (self.checklist, self.check_add, self.notes):
