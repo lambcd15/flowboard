@@ -503,3 +503,41 @@ def test_due_buckets_for_the_board():
     assert bucket_date("this_week", wed) == date(2027, 1, 1)           # Friday
     assert bucket_date("next_week", wed) == date(2027, 1, 8)
     assert bucket_date("none", wed) is None
+
+
+# ---------------------------------------------------------------- months and calendar layout
+def test_month_maths():
+    from datetime import date
+    from flowboard.months import add_months, month_bounds, month_grid
+    assert month_bounds(date(2027, 2, 14)) == (date(2027, 2, 1), date(2027, 2, 28))
+    assert month_bounds(date(2028, 2, 3)) == (date(2028, 2, 1), date(2028, 2, 29))   # leap year
+    assert add_months(date(2026, 12, 29), 1) == date(2027, 1, 1)
+    assert add_months(date(2027, 1, 31), -1) == date(2026, 12, 1)
+    assert add_months(date(2027, 1, 5), -13) == date(2025, 12, 1)
+    g = month_grid(2027, 1)
+    assert len(g) == 6 and all(len(w) == 7 for w in g)
+    assert g[0][0] == date(2026, 12, 28) and g[0][0].weekday() == 0      # Monday first
+    assert date(2027, 1, 31) in [d for w in g for d in w]
+
+
+def test_week_lanes_stack_overlapping_bars():
+    from datetime import date
+    from flowboard.months import week_lanes
+    week = [date(2027, 1, 4 + i) for i in range(7)]        # Mon 4 .. Sun 10 Jan
+    spans = [(1, date(2027, 1, 4), date(2027, 1, 8)),      # Mon-Fri
+             (2, date(2027, 1, 6), date(2027, 1, 6)),      # Wed (overlaps 1)
+             (3, date(2027, 1, 9), date(2027, 1, 9)),      # Sat (free in lane 0)
+             (4, date(2026, 12, 30), date(2027, 1, 5)),    # from last week, ends Tue
+             (5, date(2027, 2, 1), date(2027, 2, 2))]      # another month: not shown
+    got = {i: (lane, c0, c1) for i, lane, c0, c1 in week_lanes(spans, week)}
+    assert 5 not in got
+    assert got[1] == (0, 0, 4)                             # the longer bar gets the top lane
+    assert got[4] == (1, 0, 1)                             # clipped to this week
+    assert got[2][0] not in (got[1][0],) and got[2][1:] == (2, 2)
+    assert got[3] == (0, 5, 5)
+    # no two bars share a lane on the same day
+    cells = {}
+    for i, (lane, c0, c1) in got.items():
+        for c in range(c0, c1 + 1):
+            assert (lane, c) not in cells
+            cells[(lane, c)] = i

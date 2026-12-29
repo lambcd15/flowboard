@@ -814,7 +814,8 @@ Boundary outline: drag an <b>edge</b> or <b>corner</b>; drag an edge's <b>middle
 <b>Shift+drag</b> select tasks, then drag one to move them all<br>
 <b>Alt+↑ ↓</b> or drag rows to reorder<br>
 Click a link line + <b>Del</b> to delete it<br>
-<b>Ctrl+Shift+= / −</b> bigger / smaller text (<b>Ctrl+Shift+0</b> reset)<br><br>
+<b>Ctrl+Shift+= / −</b> bigger / smaller text (<b>Ctrl+Shift+0</b> reset)<br>
+<b>◀ Month ▶</b> one month at a time · Tasks → <b>Calendar</b> to drag tasks to new days<br><br>
 <b>File</b><br>
 <b>Ctrl+N / O / S</b> new / open / save · <b>Ctrl+E</b> export PDF/SVG<br>
 <b>Ctrl+Shift+N</b> new window · <b>Ctrl+W</b> close window<br>

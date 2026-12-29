@@ -466,6 +466,7 @@ class TasksPage(QWidget):
         self.project = project
         self.visible_ids: list[int] | None = None      # from the filter (None = all)
         self.group = "section"
+        self.selected: list[int] = []                  # task ids shown in the details pane
         self.card_delegate = CardDelegate(self)
         self._loading = False
 
@@ -474,7 +475,8 @@ class TasksPage(QWidget):
         top = QHBoxLayout()
         self.view_buttons = QButtonGroup(self)
         for k, (text, tip) in enumerate([("List", "A sortable list of every task"),
-                                         ("Board", "Cards in columns: drag them between columns")]):
+                                         ("Board", "Cards in columns: drag them between columns"),
+                                         ("Calendar", "A month at a time: drag tasks to new days")]):
             b = QPushButton(text)
             b.setCheckable(True)
             b.setToolTip(tip)
@@ -526,6 +528,13 @@ class TasksPage(QWidget):
         self.board_area.setWidget(self.board_host)
         self.columns: list[BoardList] = []
         self.stack.addWidget(self.board_area)
+        # calendar (month) view
+        from .calendar_view import CalendarView
+        self.calendar = CalendarView(self)
+        self.calendar.grid.task_clicked.connect(self._calendar_click)
+        self.calendar.grid.add_task_on.connect(self._calendar_add)
+        self.calendar.grid.message.connect(self.message.emit)
+        self.stack.addWidget(self.calendar)
         self.stack.setCurrentIndex(1)
         split.addWidget(self.stack)
         split.addWidget(self._build_details())
@@ -533,7 +542,6 @@ class TasksPage(QWidget):
         split.setSizes([900, 320])
         v.addWidget(split, 1)
 
-        self.selected: list[int] = []
         self._timer = QTimer(self)
         self._timer.setSingleShot(True)
         self._timer.setInterval(30)
@@ -698,7 +706,34 @@ class TasksPage(QWidget):
         self.model.set_ids(ids)
         if self.stack.currentIndex() == 1:
             self._build_board(ids)
+        elif self.stack.currentIndex() == 2:
+            self.calendar.refresh()
         self._load_details()
+
+    # ---------------------------------------------------------- calendar
+    def show_calendar(self, month: date | None = None):
+        self.view_buttons.button(2).setChecked(True)
+        self._view_changed(2)
+        if month:
+            self.calendar.show_month(month)
+
+    def _calendar_click(self, nid, add):
+        if nid < 0:
+            self.selected = []
+        elif add:
+            self.selected = [i for i in self.selected if i != nid] + \
+                ([] if nid in self.selected else [nid])
+        else:
+            self.selected = [nid]
+        self.calendar.refresh()
+        self._load_details()
+
+    def _calendar_add(self, day):
+        n = self.project.add_task("New task", start=day)
+        self.selected = [n.id]
+        self.refresh()
+        self.d_title.setFocus()
+        self.d_title.selectAll()
 
     # ------------------------------------------------------------- board
     def columns_for(self, ids) -> list[tuple[object, str, QColor | None, list[int]]]:
