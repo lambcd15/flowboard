@@ -256,6 +256,7 @@ class Project(QObject):
         self._coalesce = (None, 0.0)
         self._batch_depth = 0
         self._batch_checkpointed = False
+        self.id_slot: int | None = None   # set while the board is shared (see sync.py)
         self._clear()
 
     # ------------------------------------------------------------------ state
@@ -269,6 +270,14 @@ class Project(QObject):
         self._next_id = 1
 
     def _new_id(self) -> int:
+        if getattr(self, "id_slot", None):
+            # shared board: my new ids all end in my two-digit slot, so people
+            # adding things at the same time never pick the same id
+            i = (self._next_id // 100) * 100 + self.id_slot      # smallest free id ending in it
+            if i < self._next_id:
+                i += 100
+            self._next_id = i + 1
+            return i
         i = self._next_id
         self._next_id += 1
         return i

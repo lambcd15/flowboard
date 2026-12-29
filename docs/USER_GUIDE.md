@@ -330,6 +330,38 @@ The bar above the pages searches and filters tasks on **all three pages at once*
 * The bar shows what's on and how many tasks match (*3 of 12 tasks*). **Clear filters** shows everything again.
 * Tasks that don't match are left out of the Tasks page and the Gantt (empty sections hide too), and **fade back** on the flowchart so you can still see where they sit.
 
+### Sharing a board with other people
+
+Several people can open the same board and edit it at once: tick tasks off, add tasks, move things on the Gantt, and update the flowchart. Everyone's changes merge automatically. There's no server and nothing to pay for: the board lives in a folder you already share, such as **OneDrive, SharePoint, a Teams channel's files or a network drive**.
+
+**To share a board:** *File → Sharing → Share via a shared folder…*, then pick a folder that OneDrive (or similar) keeps in sync. Flowboard puts the board there, and this window now edits the shared copy. The title bar says *(shared)* and the status bar shows **● Shared**. Then share that folder with your colleagues the usual way (OneDrive's *Share*, or a Teams channel).
+
+**To join:** open the `.flow` file from the shared folder (*File → Open…*). Flowboard notices it's shared and asks **who you are**, so it can show *My tasks* and tell others you're there. Everyone needs Flowboard installed (this version or newer).
+
+How it behaves:
+
+* **Your edits are written to the folder a second or so after you make them**, and other people's appear within a few seconds of OneDrive syncing them. *File → Sharing → Sync now* (**F5**) checks straight away. Ctrl+S simply makes sure everything is written.
+* Merges wait while you're typing in a box, dragging, or have a dialog open, so nothing jumps under your mouse. Your selection is kept.
+* **If two people change the same thing,** the later change wins. Different things (Sam renames a task while Jo changes its due date) both stay. A deleted task stays deleted unless someone adds it back afterwards.
+* **Undo** only undoes *your* changes, never somebody else's.
+* **Working offline is fine:** your edits wait in your own file and merge when OneDrive catches up. New tasks made offline by different people never clash, because each person's new items get numbers ending in their own two digits (for example `1207`, `1307`). The status bar tooltip shows yours.
+* **The status bar** shows who else has the board open now. Hover over it for everyone who has joined.
+* **My tasks** (beside the search box, once Flowboard knows who you are) filters every page to the tasks assigned to you. Change who you are with *File → Sharing → Who am I…*.
+* **Stop sharing in this window** saves a private copy and switches to it. The shared board carries on for everyone else.
+
+What's in the shared folder:
+
+| File | What it is |
+|---|---|
+| `Job.flow` | The board as it was when it was shared. It isn't rewritten afterwards. |
+| `Job.flow-sync/changes-<id>.jsonl` | One file per person: their edits, one per line. Only that person's Flowboard writes to it, so OneDrive never has two versions of one file to fight over. |
+| `Job.flow-sync/people/<id>.json` | Who has the board open, and when they were last seen |
+| `Job.flow-sync/share.json` | Which board this is |
+
+Don't edit or delete these files. To keep a snapshot of the board as it is now, use *File → Save as…* to save a private copy (that copy is no longer shared). If OneDrive ever makes a "conflict copy" of a changes file, Flowboard reads it too: the same edit read twice changes nothing.
+
+> Sharing works through your folder service's permissions: Flowboard adds no accounts or passwords of its own. Anyone who can open the folder can edit the board.
+
 ### Export and print
 
 Press **Ctrl+E** (Export) or **Ctrl+P** (Print), then choose:
@@ -409,6 +441,8 @@ The tests cover working-day maths, dependency ordering and loops, auto-schedulin
 | `flowboard/calendar_view.py` | The month calendar on the Tasks page |
 | `flowboard/months.py` | Month maths and calendar bar stacking (pure Python) |
 | `flowboard/sprints_view.py` | Sprints: list, editor, complete dialog, burndown and velocity charts |
+| `flowboard/sync.py` | Shared-folder sync: change files, newest-edit-wins merging, clocks, presence (no GUI) |
+| `flowboard/sync_ui.py` | File → Sharing menu, timers, "who am I", the status-bar indicator |
 | `flowboard/gantt.py` | Gantt table, interactive chart, and the painter shared with export |
 | `flowboard/layout.py` | Auto-layout used when Gantt tasks are put on the flowchart (pure Python) |
 | `flowboard/export.py` | PDF/SVG/print with page sizes, fit or tiled |
