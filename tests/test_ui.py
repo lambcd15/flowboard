@@ -1312,3 +1312,61 @@ def test_clicking_a_card_circle_ticks_it(window):
     c = CardDelegate.tick_rect(lst.visualItemRect(it), p.nodes[nid]).center()
     QTest.mouseClick(lst.viewport(), Qt.LeftButton, Qt.NoModifier, QPoint(int(c.x()), int(c.y())))
     assert p.nodes[nid].done
+
+
+# ---------------------------------------------------------------- month views
+def test_calendar_month_view_shows_and_moves_tasks(window):
+    from datetime import date
+    from PySide6.QtCore import QPointF
+    p, t = window.project, window.tasks
+    window.tabs.setCurrentWidget(t)
+    t.resize(1300, 800)
+    nid = next(n.id for n in p.nodes.values() if n.is_task and n.start)
+    n = p.nodes[nid]
+    t.show_calendar(n.start)
+    grid = t.calendar.grid
+    grid.resize(900, 640)
+    grid.repaint()
+    assert any(h[1] == nid for h in grid._hits)            # the task has a bar this month
+    assert t.calendar.title.text() == n.start.strftime("%B %Y")
+    old_start, length = n.start, p.calendar().workdays_between(n.start, p.end_date(nid))
+    target = date(n.start.year, n.start.month, 1)
+    target = target.replace(day=min(28, old_start.day + 7))
+    grid.drop(nid, "bar", target)                          # what a drag does
+    moved = p.nodes[nid]
+    assert moved.start == p.calendar().next_workday(target)
+    assert p.calendar().workdays_between(moved.start, p.end_date(nid)) == length   # same length
+    # a task with only a due date is a chip you can drag
+    due_only = p.add_task("Send invoice")
+    p.update_node(due_only.id, deadline=target)
+    grid.repaint()
+    assert any(h[1] == due_only.id and h[2] == "due" for h in grid._hits)
+    grid.drop(due_only.id, "due", target.replace(day=target.day + 1))
+    assert p.nodes[due_only.id].deadline.day == target.day + 1
+    # clicking a bar selects it; double-clicking an empty day adds a task there
+    rect = next(h[0] for h in grid._hits if h[1] == nid)
+    grid.task_clicked.emit(nid, False)
+    assert t.selected == [nid]
+    before = len(p.nodes)
+    grid.add_task_on.emit(target)
+    assert len(p.nodes) == before + 1 and p.nodes[t.selected[0]].start == target
+    t.calendar.step(1)
+    assert t.calendar.grid.month.month == (target.month % 12) + 1
+    t.grab()
+
+
+def test_gantt_month_view(window):
+    from datetime import date
+    g, s = window.gantt, window.project.settings
+    window.tabs.setCurrentWidget(g)
+    g.month_step(0)
+    first = date.today().replace(day=1)
+    assert g.shown_month() == first and s.gantt_start == first.isoformat()
+    g.month_step(1)
+    nxt = g.shown_month()
+    assert nxt > first and nxt.day == 1
+    g.month_step(-1)
+    assert g.shown_month() == first
+    g.refresh()                                            # (normally a moment later)
+    g.fit.click()
+    assert g.shown_month() is None and s.gantt_start is None

@@ -298,6 +298,16 @@ The third tab, **Tasks** (**Ctrl+3**), shows every task the way Planner does.
 * **Details** (on the right): name, section, people, start and due dates, plus progress, priority, labels, checklist and notes. *Show on flowchart* jumps to the box.
 * Tasks added here live in the Gantt chart. Put them on the flowchart from the Gantt (right-click → *Put on flowchart*) whenever you like.
 
+### Month views
+
+* **Calendar** (Tasks page → *Calendar*): a month at a time, Monday first, like Planner's *Schedule*.
+  * Scheduled tasks are **bars** from start to finish, and tasks with only a due date show as an amber **Due** chip (red when late). Finished tasks are grey with a green tick. Weekends and holidays are shaded, and today is circled.
+  * **Drag a bar to another day** to move the task. It keeps its length, and lands on the next working day if you drop it on a weekend. Dragging a *Due* chip changes the due date.
+  * **Click** a bar to see its details on the right, and **double-click an empty day** to add a task starting that day.
+  * When a week is too full, a cell shows **+3 more**. Click it for that day's list.
+  * **◀ ▶** change month (or **PgUp / PgDn**, or Ctrl+wheel), and **Today** comes back to this month. The search and filters apply here too.
+* **Gantt by month** (Gantt page, beside *Fit to tasks*): **Month** shows this month fitted to the width of the chart, and **◀ ▶** step to the previous or next month. *Fit to tasks* goes back to the whole job.
+
 ### Search and filters
 
 The bar above the pages searches and filters tasks on **all three pages at once**:
@@ -382,6 +392,8 @@ The tests cover working-day maths, dependency ordering and loops, auto-schedulin
 | `flowboard/tracking.py` | Progress, priority, labels, checklist and notes editors, and the labels dialog |
 | `flowboard/filters.py` | Search and filter rules, due-date windows and board buckets (pure Python) |
 | `flowboard/tasks.py` | The Tasks page (list, board, details) and the search / filter bar |
+| `flowboard/calendar_view.py` | The month calendar on the Tasks page |
+| `flowboard/months.py` | Month maths and calendar bar stacking (pure Python) |
 | `flowboard/gantt.py` | Gantt table, interactive chart, and the painter shared with export |
 | `flowboard/layout.py` | Auto-layout used when Gantt tasks are put on the flowchart (pure Python) |
 | `flowboard/export.py` | PDF/SVG/print with page sizes, fit or tiled |

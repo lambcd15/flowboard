@@ -35,6 +35,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QColorDialog, QComb
 from .canvas import (HL_DIM, HL_DOWN, HL_IN, HL_ORIGIN, HL_UP, draw_status, highlight_role,
                      px_font)
 from .model import Project
+from .months import add_months, month_bounds
 from .panels import PeopleDialog, PeoplePicker, from_qdate, swatch_icon, to_qdate
 
 # Sizes below are for text size 100%.  set_text_scale() rescales them all
@@ -1527,11 +1528,22 @@ class GanttPage(QWidget):
         self.fit.clicked.connect(lambda: project.set_settings(undoable=False, gantt_start=None,
                                                               gantt_end=None))
         bar2.addWidget(self.fit)
+        # one month at a time, fitted to the width
+        bar2.addSpacing(8)
+        for text, tip, k in [("◀", "Previous month", -1), ("Month", "Show this month, fitted to "
+                                                            "the width", 0), ("▶", "Next month", 1)]:
+            b = QPushButton(text)
+            b.setToolTip(tip)
+            if text != "Month":
+                b.setFixedWidth(30)
+            b.clicked.connect(lambda _=False, k=k: self.month_step(k))
+            bar2.addWidget(b)
         bar2.addSpacing(14)
         bar2.addWidget(QLabel("Zoom"))
         self.zoom = QComboBox()
         for name, w in ZOOMS:
             self.zoom.addItem(name, w)
+        self.zoom.setPlaceholderText("Custom")      # e.g. a month fitted to the width
         self.zoom.activated.connect(
             lambda _: project.set_settings(undoable=False, gantt_day_width=self.zoom.currentData()))
         bar2.addWidget(self.zoom)
@@ -1756,6 +1768,32 @@ class GanttPage(QWidget):
         w = self.project.settings.gantt_day_width
         w = max(MIN_DAY_W, min(MAX_DAY_W, round(w * (1.25 if step > 0 else 0.8), 2)))
         self.project.set_settings(undoable=False, gantt_day_width=w)
+
+    def shown_month(self) -> date | None:
+        """The month on show, if the timeline is set to exactly one month."""
+        s = self.project.settings
+        a, b = _parse(s.gantt_start), _parse(s.gantt_end)
+        if a and b and a.day == 1 and month_bounds(a) == (a, b):
+            return a
+        return None
+
+    def month_step(self, k: int):
+        """k = 0: this month (or keep the one on show); ±1: previous / next month."""
+        cur = self.shown_month()
+        if cur is None:
+            first = date.today().replace(day=1) if k == 0 else add_months(date.today(), k)
+        else:
+            first = add_months(cur, k)
+        self.show_month(first)
+
+    def show_month(self, first: date):
+        first, last = month_bounds(first)
+        days = (last - first).days + 1
+        width = max(200, self.scroll.viewport().width() - 6)
+        day_w = max(MIN_DAY_W, min(MAX_DAY_W, round(width / days, 2)))
+        self.project.set_settings(undoable=False, gantt_start=first.isoformat(),
+                                  gantt_end=last.isoformat(), gantt_day_width=day_w)
+        self.message.emit(f"Showing {first:%B %Y}. Fit to tasks goes back to the whole job.")
 
     def scroll_to_today(self):
         if self.layout_:
